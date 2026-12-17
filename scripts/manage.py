@@ -1153,7 +1153,7 @@ def wrapper(root):
     file = root / 'Start.command'
     file.write_text('''#!/bin/zsh
 cd "${0:A:h}" || exit 1
-exec python3 - "$PWD" <<'PYTHON'
+exec python3 - "$PWD" "$@" <<'PYTHON'
 import json, os, pathlib, subprocess, sys, tempfile
 root = pathlib.Path(sys.argv[1])
 state = json.loads((root / 'local/manager.json').read_text())
@@ -1162,7 +1162,8 @@ for name in ('PYTHONPATH', 'PYTHONHOME', 'PYTHONSTARTUP'):
     env.pop(name, None)
 with tempfile.TemporaryDirectory(prefix='python-launch-', dir=root / 'local') as cache:
     env['PYTHONPYCACHEPREFIX'] = cache
-    result = subprocess.call([sys.executable, '-B', str(root / state['runtime'] / 'scripts/launch.py')], env=env)
+    result = subprocess.call([sys.executable, '-B', str(root / state['runtime'] / 'scripts/launch.py'),
+                              *sys.argv[2:]], env=env)
 raise SystemExit(result)
 PYTHON
 ''')
@@ -1472,7 +1473,7 @@ def install_transaction(root, manifest_path, name, port, sdk, options, camera=Fa
     return folder
 
 
-def start(instance, headless=False, skip_oobe=False):
+def start(instance, headless=False, skip_oobe=False, no_rear_display=False):
     root = instance['root']
     state = root / 'local/manager.json'
     runtime = root / json.loads(state.read_text())['runtime'] if state.is_file() else REPO_ROOT
@@ -1484,6 +1485,8 @@ def start(instance, headless=False, skip_oobe=False):
         command.append('--headless')
     if skip_oobe:
         command.append('--skip-oobe')
+    if no_rear_display:
+        command.append('--no-rear-display')
     # A new external cache prefix also prevents Python from reading stale or
     # unauthenticated caches left beside an installed runtime by older launchers.
     (root / 'local').mkdir(parents=True, exist_ok=True)
@@ -1696,6 +1699,7 @@ def main():
     starting.add_argument('--root', type=Path, required=True)
     starting.add_argument('--headless', action='store_true')
     starting.add_argument('--skip-oobe', action='store_true')
+    starting.add_argument('--no-rear-display', action='store_true')
     args = parser.parse_args()
     global LANG
     LANG = args.language or 'zh'
@@ -1708,7 +1712,7 @@ def main():
     elif args.command == 'installer-updates':
         installer_updates()
     elif args.command == 'start':
-        start({'root': args.root.expanduser().resolve()}, args.headless, args.skip_oobe)
+        start({'root': args.root.expanduser().resolve()}, args.headless, args.skip_oobe, args.no_rear_display)
     elif args.command == 'install':
         root = args.root.expanduser().resolve()
         variant = (setup.read_install_manifest(str(args.bundle.expanduser().resolve()))[0].get('variant', 'os3')

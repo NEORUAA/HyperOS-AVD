@@ -241,6 +241,8 @@ def main():
                         help='Disable the OS4 macOS sRGB window tag for this launch')
     parser.add_argument('--no-host-trackpad', action='store_true',
                         help='Disable macOS two-finger touch scrolling for this launch')
+    parser.add_argument('--no-rear-display', action='store_true',
+                        help='Start this session without the physical rear display')
     parser.add_argument('--skip-oobe', action='store_true',
                         help='Skip Xiaomi provisioning and open the native launcher')
     args = parser.parse_args()
@@ -279,13 +281,15 @@ def main():
         image_build = json.loads(build.read_text())
         command += vulkan_features(image_build)
         from rear_display_config import runtime_options
-        command += runtime_options(image_build)
+        rear_options = runtime_options(image_build)
+        if not args.no_rear_display:
+            command += rear_options
     if args.headless:
         command += ['-no-window']
     from host_color import environment
     launch_environment = environment(ROOT, config['name'],
                                      enabled=not (args.headless or args.no_host_color_fix),
-                                     multi_display=not args.headless,
+                                     multi_display=not (args.headless or args.no_rear_display),
                                      trackpad=not (args.headless or args.no_host_trackpad),
                                      emulator=Path(config['sdk']).resolve() /
                                      'emulator/qemu/darwin-aarch64/qemu-system-aarch64')

@@ -775,13 +775,13 @@ Path(a.report).write_text(json.dumps({'schema': 1, 'protocol': r['protocol'], 'b
                                env=env, check=True)
                 self.assertTrue(marker.is_file()); marker.unlink()
                 (scripts / 'launch.py').write_text("import common\nfrom pathlib import Path\n"
-                    f"Path({str(observed)!r}).write_text(common.VALUE)\n")
+                    f"import sys\nPath({str(observed)!r}).write_text(common.VALUE + sys.argv[-1])\n")
                 if wrapper:
                     manage.wrapper(root)
-                    subprocess.run(['zsh', str(root / 'Start.command')], env=env, check=True)
+                    subprocess.run(['zsh', str(root / 'Start.command'), '--no-rear-display'], env=env, check=True)
                 else:
-                    manage.start({'root': root}, headless=True, skip_oobe=True)
-                self.assertEqual(observed.read_text(), 'verified source')
+                    manage.start({'root': root}, headless=True, skip_oobe=True, no_rear_display=True)
+                self.assertEqual(observed.read_text(), 'verified source--no-rear-display')
                 self.assertFalse(marker.exists())
                 self.assertEqual(list(scripts.rglob('*.pyc')), [cache])
                 self.assertFalse(list((root / 'local').glob('python-launch-*')))

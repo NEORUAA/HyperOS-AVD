@@ -1018,6 +1018,7 @@ class DiagnosticCommandTests(unittest.TestCase):
                     ({'source': 'google-apis'}, ['--no-host-color-fix'], [], False, True, True),
                     ({'source': 'custom'}, ['--no-host-trackpad'], [], True, True, False),
                     ({'source': 'official-hongkong-ota'}, [], verified, True, True, True),
+                    ({'source': 'official-hongkong-ota'}, ['--no-rear-display'], verified, True, False, True),
                     ({'source': 'official-hongkong-ota'}, ['--headless'], verified, False, False, False)):
                 manifest = root / 'local/build.json'
                 if metadata is None:
@@ -1046,6 +1047,8 @@ class DiagnosticCommandTests(unittest.TestCase):
                                                     trackpad=trackpad,
                                                     emulator=(root / 'sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64').resolve())
                 self.assertEqual('-no-window' in start.call_args.args[2], '--headless' in flags)
+                self.assertEqual('verified-rear-panel' in start.call_args.args[2],
+                                 bool(rear_options) and '--no-rear-display' not in flags)
 
 
 class OwnedUserLaunchDirectoryTests(unittest.TestCase):

@@ -58,6 +58,10 @@ chmod +x Install.command
 - **功能特性**：手机版可选开启小米相机实验桥接；平板版会自动配置相机预览；手机 r3 及更新版本支持开启独立的副屏（背屏）窗口，支持双击息屏/唤醒与边缘返回手势。
 - **重启生效**：首次启动会自动配置 Core 和 Apps 模块；若系统提示需要重启，请正常重启一次模拟器以完成全部模块激活。
 
+### 只启动手机主屏
+
+在源码目录运行 `./Start-HyperOS4-Official-No-Rear.command`，或给 `./Start-HyperOS4-Official.command` 加上 `--no-rear-display`。使用支持该参数的实例运行包时，也可以在实例目录运行 `./Start.command --no-rear-display`。下次正常启动即可恢复背屏。
+
 ### 触控板手势
 
 Installer 1.3.1、Phone r7.0 和 Pad r4.0 均附带预编译触控板适配，OS3 也可通过更新后的 Installer 使用，无需自行编译。通过项目启动器启动 AVD，将指针放在模拟器屏幕内，即可通过 Magic Trackpad 或 Mac 内置触控板操作：
