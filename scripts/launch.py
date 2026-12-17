@@ -210,6 +210,14 @@ def initialize(config, bypass_oobe=False, rotate_window=True):
         outcomes['apps'] = install_apps(config, workspace=ROOT)
     if bypass_oobe:
         skip_oobe(config)
+    if source == 'official-hongkong-ota' and metadata.get('rear_display'):
+        result = adb(config, 'shell', 'settings --user 0 get secure user_setup_complete',
+                     capture_output=True, text=True, timeout=10)
+        marker = ROOT / 'local/phone-setup-complete'
+        if result.returncode == 0 and result.stdout.strip() == '1':
+            marker.write_text('1\n')
+        elif result.returncode == 0 and result.stdout.strip() == '0':
+            marker.unlink(missing_ok=True)
     manager = adb(config, 'shell', 'pm path me.weishu.kernelsu', capture_output=True, text=True, timeout=15)
     if 'package:' not in manager.stdout:
         apk = manager_apk
@@ -256,6 +264,9 @@ def main():
     from kernelsu_release import available as current_ksu_available
     if not (is_os4() and current_ksu_available(ROOT)):
         fetch_ksu(['ksud-aarch64-linux-android', 'KernelSU_v3.3.0_32601-release.apk'])
+    setup_complete = ROOT / 'local/phone-setup-complete'
+    if not (ROOT / 'avd' / (config['name'] + '.avd') / 'userdata-qemu.img').exists():
+        setup_complete.unlink(missing_ok=True)
     prepare_userdata(config)
     logs = ROOT / 'logs'
     logs.mkdir(exist_ok=True)
@@ -275,6 +286,7 @@ def main():
         command += ['-crash-report-mode', 'never']
         from host_adb import adapter
         command += ['-adb-path', str(adapter(Path(config['sdk']), f"emulator-{config['port']}"))]
+    use_rear = not args.no_rear_display
     if build.is_file():
         # The guest supports batched updates; gfxstream also masks inline uniform
         # blocks in this mode, avoiding the observed MoltenVK descriptor crash.
@@ -282,14 +294,17 @@ def main():
         command += vulkan_features(image_build)
         from rear_display_config import runtime_options
         rear_options = runtime_options(image_build)
-        if not args.no_rear_display:
+        if args.no_rear_display and rear_options and not setup_complete.exists():
+            print('The setup wizard requires the rear display until setup completes.', flush=True)
+            use_rear = True
+        if use_rear:
             command += rear_options
     if args.headless:
         command += ['-no-window']
     from host_color import environment
     launch_environment = environment(ROOT, config['name'],
                                      enabled=not (args.headless or args.no_host_color_fix),
-                                     multi_display=not (args.headless or args.no_rear_display),
+                                     multi_display=not args.headless and use_rear,
                                      trackpad=not (args.headless or args.no_host_trackpad),
                                      emulator=Path(config['sdk']).resolve() /
                                      'emulator/qemu/darwin-aarch64/qemu-system-aarch64')

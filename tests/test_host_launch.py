@@ -1011,6 +1011,8 @@ class DiagnosticCommandTests(unittest.TestCase):
             (avd / 'config.ini').write_text('hw.ramSize=6144\nhw.cpu.ncore=4\n')
             (root / 'local').mkdir()
             config = {'sdk': str(root / 'sdk'), 'name': 'Renamed_Device', 'port': 5586}
+            (avd / 'userdata-qemu.img').touch()
+            (root / 'local/phone-setup-complete').write_text('1\n')
             verified = ['-append-userspace-opt', 'verified-rear-panel']
             for metadata, flags, rear_options, color, multi_display, trackpad in (
                     (None, [], [], True, True, True),
