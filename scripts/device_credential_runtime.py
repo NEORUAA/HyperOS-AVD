@@ -583,15 +583,15 @@ JAR_HEX = (
 )
 
 
-def compile_assets(sdk, work):
+def compile_assets(sdk, work, java_source=JAVA_SOURCE, class_name="DeviceCredentialRuntime"):
     """Build an audited asset during maintenance, never in offline consumers."""
     from patch_gnss import java
     sdk, work = Path(sdk), Path(work)
     package = work / 'src/io/github/hyperosavd'
     package.mkdir(parents=True, exist_ok=True)
-    source = package / 'DeviceCredentialRuntime.java'
-    source.write_text(JAVA_SOURCE)
-    revision = hashlib.sha256(JAVA_SOURCE.encode()).hexdigest()[:16]
+    source = package / (class_name + '.java')
+    source.write_text(java_source)
+    revision = hashlib.sha256(java_source.encode()).hexdigest()[:16]
     classes, dex = work / 'classes' / revision, work / 'dex' / revision
     classes.mkdir(parents=True, exist_ok=True)
     dex.mkdir(parents=True, exist_ok=True)
@@ -601,7 +601,7 @@ def compile_assets(sdk, work):
     subprocess.run([str(jdk / 'bin/javac'), '-source', '8', '-target', '8',
                     '-classpath', str(android), '-d', str(classes), str(source)],
                    check=True, capture_output=True, env=environment)
-    compiled = sorted(classes.glob('io/github/hyperosavd/DeviceCredentialRuntime*.class'))
+    compiled = sorted(classes.glob('io/github/hyperosavd/' + class_name + '*.class'))
     subprocess.run([str(sdk / 'build-tools/37.0.0/d8'), '--min-api', '26',
                     '--lib', str(android), '--output', str(dex), *map(str, compiled)],
                    check=True, capture_output=True, env=environment)

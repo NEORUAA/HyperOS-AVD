@@ -43,6 +43,7 @@ def files(template=None):
     """Bind each disabled-boot callback to its exact canonical helper bytes."""
     directory = ROOT / 'modules/native-compat' if template is None else Path(template)
     source = (directory / 'finddevice-policy.sh').read_text()
+    from find_storage import SERVICE, JAR_SHA256
     from native_module_history import REVIEWED
     previous = [record['policy_controls'] for record in REVIEWED if 'policy_controls' in record]
     if not previous:
@@ -61,6 +62,7 @@ def files(template=None):
         body = body.replace('@PREVIOUS_HELPERS@', helpers).replace('@PREVIOUS_CONTROL_PAIRS@', controls)
         body = body.replace('@RECOVERY_TEMPLATE@', recovery.rstrip('\n'))
         body = body.replace('@ACCOUNT_PROVIDER_HASHES@', '|'.join(account_provider_hashes()))
+        body = body.replace('@STORAGE_SERVICE@', SERVICE).replace('@STORAGE_JAR@', JAR_SHA256)
         data = body.encode()
         result[feature + '-policy.sh'] = data
         result[feature + '-recovery.sh'] = recovery.replace('@HELPER_SHA256@',

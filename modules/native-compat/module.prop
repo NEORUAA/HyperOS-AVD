@@ -1,6 +1,6 @@
 id=hyperos_avd_native_compat
 name=HyperOS AVD Core
-version=22
-versionCode=22
+version=23
+versionCode=23
 author=HyperOS-AVD
 description=Unified verified native, identity, display and kernel capability compatibility

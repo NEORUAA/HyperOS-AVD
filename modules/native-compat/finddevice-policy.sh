@@ -233,18 +233,39 @@ EOF
     [ "$(snapshot)" = "$(original_snapshot)" ] || { result failed package-restore-unconfirmed; return 1; }
     cleanup_owned; result disabled original-state-restored
 }
+storage_ready() {
+    local service=@STORAGE_SERVICE@ jar="$MODULE/find-storage.jar" dir=/data/adb/hyperos-avd-core/find-storage
+    local contexts=/vendor/etc/selinux/vendor_service_contexts count=0
+    [ "$(getprop ro.boot.qemu)" = 1 ] && [ "$(getprop ro.hardware)" = ranchu ] &&
+        [ "$(getenforce)" = Enforcing ] && [ -d /sys/bus/virtio/devices ] &&
+        [ "$uid" = 6110 ] && safe_file "$jar" && [ "$(fd_hash "$jar")" = @STORAGE_JAR@ ] &&
+        "$BB" grep -Fxq "$service u:object_r:fdpp_service:s0" "$contexts" || return 1
+    if [ ! -e "$dir" ]; then mkdir -m 700 "$dir" || return 1; fi
+    safe_dir "$dir" && [ "$("$BB" stat -c %a "$dir")" = 700 ] || return 1
+    if [ "$(service check "$service")" = "Service $service: found" ]; then return 0; fi
+    CLASSPATH="$jar" /system/bin/app_process /system/bin io.github.hyperosavd.FindStorage </dev/null >/dev/null 2>&1 8>&- &
+    while [ "$count" -lt 10 ]; do
+        "$BB" sleep 0.2
+        [ "$(service check "$service")" = "Service $service: found" ] && return 0
+        count=$((count + 1))
+    done
+    return 1
+}
+
 # The signed account client needs both the Binder service and status provider.
 # Keep the first-boot scan override until provisioning has finished.
 account_status() {
     local now uid apk checksum state hidden installed suspended signer component
-    [ "$FEATURE" = finddevice ] && [ "$(settings get secure user_setup_complete)" = 1 ] ||
-        { result pending setup-incomplete; return 0; }
+    [ "$FEATURE" = finddevice ] || return 1
     now=$(snapshot) || { result skipped unsupported-package-identity; return 1; }
     IFS='|' read -r uid apk checksum state hidden installed suspended signer <<EOF
 $now
 EOF
     case "$checksum" in @ACCOUNT_PROVIDER_HASHES@) ;; *) result skipped unsupported-apk; return 0 ;; esac
     case "$state:$installed:$suspended" in 0:true:false|1:true:false) ;; *) result skipped user-state-preserved; return 0 ;; esac
+    storage_ready || { result skipped storage-unavailable; return 1; }
+    [ "$(settings --user 0 get secure user_setup_complete)" = 1 ] ||
+        { result pending setup-incomplete; return 0; }
     if [ -e "$STATE/receipt.tsv" ] || [ -L "$STATE/receipt.tsv" ]; then
         receipt_read && [ "$PHASE" = owned ] &&
             [ "$OLD_UID|$OLD_SIGNER|$OLD_STATE" = "$uid|$signer|$state" ] ||

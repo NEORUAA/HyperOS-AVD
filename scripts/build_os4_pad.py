@@ -278,6 +278,10 @@ def main():
             arguments.append(sdk_path())
         vendor_fixes[name] = builder(*arguments)
         destination.replace(vendor)
+    from find_storage import build_vendor as storage_vendor
+    storage_output = ROOT / 'work/vendor-storage.img'
+    storage_vendor(vendor, storage_output, ROOT / 'work/vendor-storage')
+    storage_output.replace(vendor)
     edits = {}
     def put(path, data, mode=0o644, label='u:object_r:system_file:s0'):
         edits[path] = (data, mode, label)

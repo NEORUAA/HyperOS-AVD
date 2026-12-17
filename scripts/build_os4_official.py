@@ -426,6 +426,10 @@ def main():
     codec_manifest = build_codec_vendor(vendor, ROOT / 'work/vendor-codecs.img',
                                        ROOT / 'work/vendor-codecs')
     (ROOT / 'work/vendor-codecs.img').replace(vendor)
+    from find_storage import build_vendor as storage_vendor
+    storage_output = ROOT / 'work/vendor-storage.img'
+    storage_vendor(vendor, storage_output, ROOT / 'work/vendor-storage')
+    storage_output.replace(vendor)
     replacements = {}
     def put(path, data, mode=0o644, label='u:object_r:system_file:s0'):
         replacements[path] = (data, mode, label)

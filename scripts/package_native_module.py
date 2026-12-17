@@ -9,7 +9,7 @@ import zipfile
 
 REPO = Path(__file__).resolve().parent.parent
 MODULE_ID = 'hyperos_avd_native_compat'
-REVISION = 22
+REVISION = 23
 
 
 def boot_prerequisites():
@@ -47,6 +47,8 @@ def module_files(value=None, template=None):
         files[name] = (template / name).read_bytes()
     from finddevice_policy import files as finddevice_files
     files.update(finddevice_files(template))
+    from find_storage import files as storage_files
+    files.update(storage_files())
     from dex2oat_cpu_policy import policy_script
     files['dex2oat-cpu-policy.sh'] = policy_script()
     from module_webui import files as webui_files
