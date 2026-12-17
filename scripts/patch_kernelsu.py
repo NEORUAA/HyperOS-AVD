@@ -41,6 +41,15 @@ FLOW_GUARD = bytes.fromhex(
 # Keep the original aliases and default receipt immutable for frozen images.
 # Current official download identities come only from kernelsu_release.
 RECIPES = {
+    # Upstream removed the per-task logging. Keep the official release bytes.
+    kernelsu_release.ASSETS[ASSET]: {
+        'version': kernelsu_release.VERSION,
+        'after': kernelsu_release.ASSETS[ASSET],
+        'source_review_commit': kernelsu_release.REVIEW_COMMIT,
+        'source_review_url': ('https://github.com/tiann/KernelSU/blob/'
+                              + kernelsu_release.REVIEW_COMMIT + '/kernel/hook/tp_marker.c#L77-L101'),
+        'site': None, 'resume': None,
+    },
     BEFORE: {
         'version': KSU_VERSION, 'after': AFTER,
         'source_review_commit': SOURCE_REVIEW_COMMIT,
@@ -58,12 +67,12 @@ RECIPES = {
         },
         'format_addends': (0x1738, 0x14f7),
     },
-    kernelsu_release.ASSETS[ASSET]: {
-        'version': kernelsu_release.VERSION,
+    'e57ce23de951be6b0dee5030f6724322fed126aa4af71828994437bfb0bb61ad': {
+        'version': 'v3.3.1',
         'after': '055a4fc38fa8a8f55233b7c576cadcc54a3a79ba080bc073b8aacf0b85b82305',
-        'source_review_commit': kernelsu_release.REVIEW_COMMIT,
+        'source_review_commit': '0c0fdb960178fa12d80d6cbcfdcb6ad8be6a865d',
         'source_review_url': ('https://github.com/tiann/KernelSU/blob/'
-                              + kernelsu_release.REVIEW_COMMIT
+                              + '0c0fdb960178fa12d80d6cbcfdcb6ad8be6a865d'
                               + '/kernel/hook/tp_marker.c#L73-L110'),
         'function_start': 0x20a0, 'function_size': 0x1e4,
         'site': 0x21dc, 'resume': 0x21ec, 'printk': 0x21e8,
@@ -96,7 +105,8 @@ def select_recipe(source=None):
 def receipt(source=None):
     """Describe the derivative without replacing official download pins."""
     before, recipe, _ = select_recipe(source)
-    return {'schema': 1, 'id': 'kernelsu-marker-loop-v1', 'asset': ASSET,
+    identifier = 'kernelsu-upstream-quiet-v1' if recipe['site'] is None else 'kernelsu-marker-loop-v1'
+    return {'schema': 1, 'id': identifier, 'asset': ASSET,
             'version': recipe['version'], 'before': before, 'after': recipe['after'],
             'source_review_commit': recipe['source_review_commit'],
             'source_review_url': recipe['source_review_url'],
@@ -125,6 +135,10 @@ def audit(data):
         raise RuntimeError('Unsupported KernelSU module input.')
     digest = hashlib.sha256(data).hexdigest()
     before, recipe, patched = select_recipe(digest)
+    if before == recipe['after']:
+        if data[:7] != b'\x7fELF\x02\x01\x01' or _unpack(data, 16, '<HH') != (1, 183):
+            raise RuntimeError('Unexpected KernelSU ARM64 ET_REL layout.')
+        return {'sha256': digest, 'patched': True, 'offset': None, 'receipt': receipt(before)}
     function_start, function_size = recipe['function_start'], recipe['function_size']
     site, resume, printk = recipe['site'], recipe['resume'], recipe['printk']
     header = _unpack(data, 0, '<16sHHIQQQIHHHHHH')

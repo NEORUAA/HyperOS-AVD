@@ -202,7 +202,7 @@ class CurrentRamdiskArtifactTests(RamdiskArtifactFixture, unittest.TestCase):
                 self.assertEqual([item['name'] for item in old_entries], [item['name'] for item in new_entries])
                 for old, new in zip(old_entries, new_entries):
                     if old['name'] == fixes.MEMBER:
-                        self.assertEqual(new['size'], 330664)
+                        self.assertEqual(new['size'], len(self.current))
                         self.assertEqual(old['size'], 315176)
                         self.assertEqual(after[new['body']:new['body'] + new['size']], self.quiet_current)
                         self.assertEqual(old['fields'][:6] + old['fields'][7:], new['fields'][:6] + new['fields'][7:])
@@ -215,11 +215,15 @@ class CurrentRamdiskArtifactTests(RamdiskArtifactFixture, unittest.TestCase):
                 self.assertEqual(marker['original_config'], {'sha256': hashlib.sha256(b'allow_shell=1').hexdigest(), 'parameters': ['allow_shell']})
                 self.assertIsNone(fixes.patch_ramdisk(output, target=self.current)[0])
 
-    def test_old_quiet_source_can_upgrade_and_new_official_source_can_be_quieted(self):
+    def test_old_quiet_source_upgrades_and_upstream_quiet_source_is_unchanged(self):
         for member in (patch_kernelsu.patch_bytes(self.module), self.current):
             with self.subTest(source=hashlib.sha256(member).hexdigest()):
                 source = self.configured_archive(member=member)
                 output, marker = fixes.patch_ramdisk(source, target=self.current)
+                if member == self.current:
+                    self.assertIsNone(output)
+                    self.assertTrue(marker['already_patched'])
+                    continue
                 _, archive = fixes.unpack(output)
                 entry = next((item for item in fixes.parse_cpio(archive) if item['name'] == fixes.MEMBER))
                 self.assertEqual(archive[entry['body']:entry['body'] + entry['size']], self.quiet_current)
@@ -671,8 +675,8 @@ class KernelSUUnknownInputTests(unittest.TestCase):
         self.assertEqual(current['before'], before)
         self.assertEqual(current['version'], kernelsu_release.VERSION)
         self.assertEqual(current['source_review_commit'], kernelsu_release.REVIEW_COMMIT)
-        self.assertEqual(current['source_review_commit'], '0c0fdb960178fa12d80d6cbcfdcb6ad8be6a865d')
-        self.assertEqual((current['site'], current['resume']), (8668, 8684))
+        self.assertEqual(current['source_review_commit'], 'fdd2012b811825045f757d6dc502707558f140f7')
+        self.assertEqual((current['site'], current['resume']), (None, None))
         self.assertEqual(patch_kernelsu.receipt()['before'], patch_kernelsu.BEFORE)
         self.assertEqual(patch_kernelsu.receipt()['after'], patch_kernelsu.AFTER)
         self.assertEqual(patch_kernelsu.receipt(current['after']), current)
@@ -793,15 +797,15 @@ class KernelSUArtifactTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), b'new user output')
             self.assertEqual(sorted((p.name for p in Path(folder).iterdir())), ['derivative.ko', 'source.ko'])
 
-class CurrentKernelSUArtifactTests(unittest.TestCase):
+class KernelSU331ArtifactTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        source = REPO / 'tools' / kernelsu_release.DIRECTORY / patch_kernelsu.ASSET
+        source = REPO / 'tools' / 'kernelsu-v3.3.1' / patch_kernelsu.ASSET
         if not source.is_file():
             raise unittest.SkipTest('Current official KernelSU asset is not cached.')
         cls.original = source.read_bytes()
-        cls.before = kernelsu_release.ASSETS[patch_kernelsu.ASSET]
+        cls.before = next(pin for pin, row in patch_kernelsu.RECIPES.items() if row['version'] == 'v3.3.1')
         if hashlib.sha256(cls.original).hexdigest() != cls.before:
             raise AssertionError('Current cached official KernelSU module was modified.')
         cls.modified = patch_kernelsu.patch_bytes(cls.original)
@@ -910,13 +914,13 @@ def manager_certificates(data):
 class CanonicalReleaseTests(unittest.TestCase):
 
     def test_current_names_pins_and_legacy_contract_are_independent(self):
-        self.assertEqual((release.VERSION, release.CODE), ('v3.3.1', 32680))
-        self.assertEqual(release.MANAGER, 'KernelSU_v3.3.1_32680-release.apk')
+        self.assertEqual((release.VERSION, release.CODE), ('v3.3.2', 32767))
+        self.assertEqual(release.MANAGER, 'KernelSU_v3.3.2_32767-release.apk')
         self.assertEqual(release.MANAGER, f'KernelSU_{release.VERSION}_{release.CODE}-release.apk')
         self.assertEqual(release.DIRECTORY, 'kernelsu-' + release.VERSION)
         self.assertEqual(release.MANAGER_CERTIFICATE, 'c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6')
-        self.assertEqual(CURRENT_DAEMON, '049491e2b4cc0a6c913d3920cb90b8c94c9e8ca96c0ee92818293304973bfb1b')
-        self.assertEqual(CURRENT_MANAGER, 'b4a059ace71de2fa65cc7f12b1c58d55fc23ab25e057ee4230ce779742abe450')
+        self.assertEqual(CURRENT_DAEMON, '6f8bea8ebd31517fa78b0f49855d2eec1505d4bc9891fc1e565d760a3d12833c')
+        self.assertEqual(CURRENT_MANAGER, '6ec8cf9be90b88328e9298702b43be42c1d12f8843c34dddf8de6bee38115790')
         self.assertEqual(KSU_VERSION, 'v3.3.0')
         self.assertEqual(KSU_ASSETS, {'ksud-aarch64-apple-darwin': '40ca97a2fb61284129909abac5325dcae790736d9b88901f4f31cc7ec6d9a705', DAEMON: '8614de6cdc2233c71fd0d1c64381ea10fbe6658651bae9b5a8dab4fe08e6344b', release.LKM: 'c31d994aaf285e7bf4cf1ec38c2bbf2d7f303d1a4a7d616405bcd9f850d684e5', 'lkm-aarch64-android16-6.12_kernelsu.ko': '877286f81d500c4ec546c96e9718c186b7379573c97ba5d5a35dd9a91465d076', update.LEGACY_MANAGER: 'c197060ecb89702e7d54a4c95e29cf5e8d97369bbbb436979ab7fd6bcde7b077'})
 
@@ -991,7 +995,7 @@ class CanonicalReleaseTests(unittest.TestCase):
             self.assertEqual(manager_certificates(data), {release.MANAGER_CERTIFICATE})
 
     def test_manager_embedded_daemon_pins_come_from_exact_official_apk_members(self):
-        variants = ((ROOT / 'tools' / update.LEGACY_MANAGER, LEGACY_MANAGER, release.LEGACY_MANAGER_DAEMON, 4892712), (ROOT / 'tools' / release.DIRECTORY / release.MANAGER, CURRENT_MANAGER, release.CURRENT_MANAGER_DAEMON, 4990848))
+        variants = ((ROOT / 'tools' / update.LEGACY_MANAGER, LEGACY_MANAGER, release.LEGACY_MANAGER_DAEMON, 4892712), (ROOT / 'tools' / release.DIRECTORY / release.MANAGER, CURRENT_MANAGER, release.CURRENT_MANAGER_DAEMON, 5427408))
         if not all((path.is_file() for path, *_ in variants)):
             self.skipTest('Official old/current Managers unavailable; no download attempted.')
         for path, apk_hash, member_hash, length in variants:
@@ -1003,7 +1007,7 @@ class CanonicalReleaseTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(member).hexdigest(), member_hash)
             self.assertEqual(member[:7], b'\x7fELF\x02\x01\x01')
             self.assertEqual(struct.unpack_from('<H', member, 18)[0], 183)
-        self.assertEqual(release.LEGACY_DAEMONS, {LEGACY_DAEMON, release.LEGACY_MANAGER_DAEMON})
+        self.assertEqual(release.LEGACY_DAEMONS, {LEGACY_DAEMON, release.LEGACY_MANAGER_DAEMON, *release.PREVIOUS_DAEMONS})
         self.assertEqual(release.CURRENT_DAEMONS, {CURRENT_DAEMON, release.CURRENT_MANAGER_DAEMON})
 
 class UpdateTests(unittest.TestCase):
@@ -1379,6 +1383,10 @@ class AtomicDaemonTests(unittest.TestCase):
                 self.assertEqual(self.old.read_bytes(), b'old loaded executable')
                 self.assertFalse(list(self.adb.glob('.hyperos-avd-ksud-*')))
 
+    def test_manager_installed_daemon_keeps_its_adb_data_label(self):
+        self.assertEqual(self.run_script(FIXTURE_LABEL='u:object_r:adb_data_file:s0').returncode, 0)
+        self.assertEqual(self.old.read_bytes(), self.remote.read_bytes())
+
     def test_custom_mode_label_and_hardlink_refuse_before_publication(self):
         before = self.old.stat().st_ino
         self.old.chmod(448)
@@ -1515,7 +1523,7 @@ class ProducerAndBundleTests(unittest.TestCase):
                 self.assertFalse(list((self.workspace / 'work').glob('ramdisk-kernelsu-*.img')))
                 self.assertFalse(list((self.workspace / 'work').glob('.kernelsu-boot-*')))
 
-    def test_real_pinned_host_zero_filled_output_keeps_exact_cpio_and_current_lkm(self):
+    def test_real_pinned_host_zero_filled_output_keeps_exact_cpio_and_previous_lkm(self):
         path = ROOT / 'work/formal-release-validation-20261014/ksu-lz4-format-probe/producer.img'
         if not path.is_file():
             self.skipTest('Private pinned-host output fixture unavailable; no producer execution attempted.')
@@ -1524,6 +1532,8 @@ class ProducerAndBundleTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             ksu_ramdisk.unpack(produced)
         stack = phone_builder.prepare_kernelsu(self.repo, self.workspace)
+        previous = next(pin for pin, row in patch_kernelsu.RECIPES.items() if row['version'] == 'v3.3.1')
+        stack['receipt'] = patch_kernelsu.receipt(previous)
         source = self.workspace / 'images/ramdisk.img'
         source.write_bytes(b'base ramdisk')
 
@@ -1601,7 +1611,7 @@ class ProducerAndBundleTests(unittest.TestCase):
         info['kernelsu_marker_fix'] = patch_kernelsu.receipt(self.assets[release.LKM])
         path.write_text(json.dumps(info))
         current = package_release.release_metadata(self.workspace, 'os4-pad')
-        self.assertEqual(current['kernelsu'], '3.3.1 (32680)')
+        self.assertEqual(current['kernelsu'], '3.3.2 (32767)')
         self.assertEqual(current['build']['kernelsu_marker_fix'], info['kernelsu_marker_fix'])
         nonportable = {'format': 2, 'variant': 'os4-official', 'build': info}
         with self.assertRaisesRegex(RuntimeError, 'portable format3'):

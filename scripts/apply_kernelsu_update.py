@@ -123,19 +123,24 @@ def _replace_daemon(remote, before=None):
 [ "$(stat -c %u:%g:%a /data/adb)" = 0:0:700 ]
 [ -f /data/adb/ksud ] && [ ! -L /data/adb/ksud ]
 [ "$(stat -c %u:%g:%a:%h /data/adb/ksud)" = 0:0:755:1 ]
-[ "$(ls -Zd /data/adb/ksud | cut -d ' ' -f 1)" = u:object_r:ksu_file:s0 ]
+label=$(ls -Zd /data/adb/ksud | cut -d ' ' -f 1)
+case "$label" in
+    u:object_r:ksu_file:s0|u:object_r:adb_data_file:s0) ;;
+    *) exit 1 ;;
+esac
 [ "$(sha256sum /data/adb/ksud | cut -d ' ' -f 1)" = {before} ]
 staged=$(mktemp /data/adb/.hyperos-avd-ksud-XXXXXXXX)
 trap 'rm -f "$staged"' EXIT HUP INT TERM
 cat {remote} > "$staged"
 chown 0:0 "$staged"
 chmod 755 "$staged"
-chcon u:object_r:ksu_file:s0 "$staged"
+chcon "$label" "$staged"
 [ "$(sha256sum "$staged" | cut -d ' ' -f 1)" = {after} ]
 [ "$(stat -c %d "$staged")" = "$(stat -c %d /data/adb/ksud)" ]
 [ -f /data/adb/ksud ] && [ ! -L /data/adb/ksud ]
 [ "$(stat -c %u:%g:%a:%h /data/adb/ksud)" = 0:0:755:1 ]
 [ "$(sha256sum /data/adb/ksud | cut -d ' ' -f 1)" = {before} ]
+[ "$(ls -Zd /data/adb/ksud | cut -d ' ' -f 1)" = "$label" ]
 mv -f "$staged" /data/adb/ksud
 '''
 
@@ -188,7 +193,7 @@ def install(config, workspace):
         active_hash = _hash(config, active)
         if active_hash == release.ASSETS[release.MANAGER]:
             result['manager'] = 'verified'
-        elif active_hash == KSU_ASSETS[LEGACY_MANAGER]:
+        elif active_hash in (KSU_ASSETS[LEGACY_MANAGER], release.PREVIOUS_MANAGER):
             # PackageManager verifies the unchanged official certificate and
             # preserves the UID/data; never uninstall to force a replacement.
             _stage(config, manager, lambda remote: 'pm install -r ' + remote)

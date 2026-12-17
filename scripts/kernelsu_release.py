@@ -4,17 +4,17 @@ import stat
 
 from common import KSU_ASSETS, sha256
 
-VERSION = 'v3.3.1'
-CODE = 32680
-DIRECTORY = 'kernelsu-v3.3.1'
-MANAGER = 'KernelSU_v3.3.1_32680-release.apk'
+VERSION = 'v3.3.2'
+CODE = 32767
+DIRECTORY = 'kernelsu-v3.3.2'
+MANAGER = 'KernelSU_v3.3.2_32767-release.apk'
 LKM = 'lkm-aarch64-android15-6.6_kernelsu.ko'
-REVIEW_COMMIT = '0c0fdb960178fa12d80d6cbcfdcb6ad8be6a865d'
+REVIEW_COMMIT = 'fdd2012b811825045f757d6dc502707558f140f7'
 ASSETS = {
-    MANAGER: 'b4a059ace71de2fa65cc7f12b1c58d55fc23ab25e057ee4230ce779742abe450',
-    'ksud-aarch64-apple-darwin': '6ccadcf7a903f7dbceae053d1793722e18ae401abfdd39b96bf9661658a3c4ed',
-    'ksud-aarch64-linux-android': '049491e2b4cc0a6c913d3920cb90b8c94c9e8ca96c0ee92818293304973bfb1b',
-    LKM: 'e57ce23de951be6b0dee5030f6724322fed126aa4af71828994437bfb0bb61ad',
+    MANAGER: '6ec8cf9be90b88328e9298702b43be42c1d12f8843c34dddf8de6bee38115790',
+    'ksud-aarch64-apple-darwin': '0e0db9abcaf4951723f12df9b43665a00aa0508bb9b50242532df2c30e4e4dcc',
+    'ksud-aarch64-linux-android': '6f8bea8ebd31517fa78b0f49855d2eec1505d4bc9891fc1e565d760a3d12833c',
+    LKM: '37f33047c4574ecf376757897a1abc043bc1525344c259b5b865d37c7e2accb3',
 }
 RUNTIME_ASSETS = (MANAGER, 'ksud-aarch64-linux-android', LKM)
 MANAGER_CERTIFICATE = 'c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6'
@@ -22,8 +22,13 @@ MANAGER_CERTIFICATE = 'c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1
 # members are authenticated by the pinned official, unchanged signed APKs.
 MANAGER_DAEMON = 'lib/arm64-v8a/libksud.so'
 LEGACY_MANAGER_DAEMON = '99aaa607e9c9da6a0e898366ecf0a14dd67224ea726d952d1ce575e62d3b5c41'
-CURRENT_MANAGER_DAEMON = '4f7d5fd65631915ea579ff406bd9cbe58217f2c91dac6527f5b2f28ad4508171'
-LEGACY_DAEMONS = frozenset((KSU_ASSETS['ksud-aarch64-linux-android'], LEGACY_MANAGER_DAEMON))
+CURRENT_MANAGER_DAEMON = '08f891d2a58e530458d9ee0554734a351449a9b9b5929fe30287fc728b133bc4'
+PREVIOUS_MANAGER = 'b4a059ace71de2fa65cc7f12b1c58d55fc23ab25e057ee4230ce779742abe450'
+PREVIOUS_DAEMONS = frozenset((
+    '049491e2b4cc0a6c913d3920cb90b8c94c9e8ca96c0ee92818293304973bfb1b',
+    '4f7d5fd65631915ea579ff406bd9cbe58217f2c91dac6527f5b2f28ad4508171',
+))
+LEGACY_DAEMONS = frozenset((KSU_ASSETS['ksud-aarch64-linux-android'], LEGACY_MANAGER_DAEMON)) | PREVIOUS_DAEMONS
 CURRENT_DAEMONS = frozenset((ASSETS['ksud-aarch64-linux-android'], CURRENT_MANAGER_DAEMON))
 
 
