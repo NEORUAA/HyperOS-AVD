@@ -1,21 +1,22 @@
 # 官方 HyperOS 4 适配
 
-将小米 18 Pro（`hongkong`）的 **OS4.0.17.0.XFRCNXM / Android 17（API 37）** 官方 OTA 转换为 AVD 镜像。硬件层使用 API 36 ARM64 revision 7 的 ranchu Vendor、4 KB 内核及 KernelSU 3.3.0。
+将小米 18 Pro（`hongkong`）的 **OS4.0.100.1.XFRCNXM / Android 17（API 37）** 官方 OTA 转换为 AVD 镜像。硬件层使用 API 36 ARM64 revision 7 的 ranchu Vendor、4 KB 内核及 KernelSU 3.3.1。
 
 ## 构建与启动
 
-使用发布的预构建镜像时，只需 Emulator、Platform-Tools 与 Python 3。v0.2.1 推荐双击 `Install.command` 自动下载、安装或升级；旧手动入口仍为 `./Setup.command --bundle /path/to/manifest.json` 和 `./Start-HyperOS4-Official.command`，使用 `work/os4-official/`。无需手机 OTA、NDK 或 Build-Tools。下述依赖仅用于重建镜像。
+使用 [发布的完整包](releases/os4-r7.0.md) 时，可通过 Installer 1.3.1 新建或升级实例。安装后用实例目录中的 `Start.command` 启动。
 
-需要原始官方 OTA ZIP、下表中的原始签名 APK、Android Studio SDK、Python 3、JDK 17+，以及 `brew install erofs-utils e2fsprogs lz4`。天气兼容库还需 Android NDK 30。首次提取需要 `tools/payload-dumper-go`，建议预留至少 80 GiB 空间。
+从 OTA 重建需要原始官方 ZIP、下表中的签名 APK、Android Studio SDK、Python 3、JDK 17+，以及 `brew install erofs-utils e2fsprogs lz4`。首次提取需要 `tools/payload-dumper-go`，建议预留至少 80 GiB 空间。
 
 ```sh
-python3 scripts/build_os4_official.py --zip /path/to/hongkong-ota_full-OS4.0.17.0.XFRCNXM-user-17.0-9cf2afb0fc.zip
-./Start-HyperOS4-Official.command
+python3 scripts/build_os4_official.py \
+  --zip /path/to/hongkong-ota_full-OS4.0.100.1.XFRCNXM-user-17.0-e4f653ebfb.zip \
+  --preinstalled-apps /path/to/apks --no-configure
 ```
 
-源分区默认保存到 `work/os4-official/input/hongkong-4.0.17/`，也可用 `--partitions` 指定已提取的 `system / system_ext / product / mi_ext / mi_product`。构建器将这些分区合并为 4 KB EROFS，保留文件权限、所有者、SELinux 与 capability 标签，并合入小米覆盖层和 OS4 软件版本属性。
+新底包默认构建至 `work/os4-r7-build/`。可以用 `--partitions` 复用已提取的原始分区。构建器将系统分区合并为 4 KB EROFS，保留文件权限、所有者、SELinux 与 capability 标签，并合入小米覆盖层和 OS4 软件版本属性。生产打包步骤见 [发布流程](releasing.md)。
 
-OS4 默认分配 **6 GiB 内存**（`hw.ramSize=6144`）。原版负一屏会根据实际内存选择模式：≤4 GiB 时进入精简模式，将“添加小组件”替换为设置按钮；6 GiB 保留“＋”入口，但背景模糊按中档设备降级。需要完整背景模糊时，可在 `work/os4-official/config/avd.ini` 中设置 `hw.ramSize=8192`，关闭该 AVD 后通过项目启动器冷启动；8 GiB 已确认恢复 `BLUR_VIEW`、顶部玻璃和小组件选择页，保留应用原签名与用户卡片，此项无需修改 Flutter 引擎。
+OS4 默认分配 **6 GiB 内存**（`hw.ramSize=6144`）。原版负一屏会根据实际内存选择模式：≤4 GiB 时进入精简模式，将“添加小组件”替换为设置按钮；6 GiB 保留“＋”入口，但背景模糊按中档设备降级。需要完整背景模糊时，可在安装器中将该实例的内存调至 8 GiB，关闭该 AVD 后通过项目启动器冷启动；8 GiB 已确认恢复 `BLUR_VIEW`、顶部玻璃和小组件选择页，保留应用原签名与用户卡片，此项无需修改 Flutter 引擎。
 
 ## 天气与相册预装
 
@@ -26,7 +27,7 @@ OS4 默认分配 **6 GiB 内存**（`hw.ramSize=6144`）。原版负一屏会根
 
 官方 OTA 原本将它们放在 `/product/data-app`，依赖真机首次开机时的安装解包流程。AVD 镜像将其调整为标准系统预装目录，采用官方原版签名 APK，并预装配套的 ARM64 原生渲染兼容库（包含天气的 Flutter / ANGLE 补丁与相册阴影兼容补丁）。新建实例时开箱即用，无需从应用商店重新下载；现有用户数据也会完整保留，后续仍可正常接收兼容签名的版本更新。
 
-构建器默认读取 `work/os4-official/input/preinstalled-apps/MIUIWeather.apk` 与 `MIUIGallery.apk`，也可通过 `--preinstalled-apps /path/to/apks` 指定目录。在已安装这两个固定版本的官方 OS4 AVD 中，可导出原始签名 APK：
+构建器默认从候选工作区的 `input/preinstalled-apps/` 读取 `MIUIWeather.apk` 与 `MIUIGallery.apk`，也可通过 `--preinstalled-apps /path/to/apks` 指定目录。在已安装这两个固定版本的官方 OS4 AVD 中，可导出原始签名 APK：
 
 ```sh
 python3 scripts/preinstall_os4_apps.py --export

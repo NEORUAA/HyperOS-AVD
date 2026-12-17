@@ -1,14 +1,14 @@
 # Xiaomi Pad 9 Pro Max 适配说明
 
-本项目基于 Xiaomi Pad 9 Pro Max（代号 `yingtian`）官方全量包 **OS4.0.15.0.XBMCNXM / Android 17** 移植，拥有独立的 `pad-v*` 版本线，与手机版及 OS3 镜像相互独立。
+本项目基于 Xiaomi Pad 9 Pro Max（代号 `yingtian`）官方全量包 **OS4.0.100.1.XBMCNXM / Android 17** 移植，拥有独立的 `pad-v*` 版本线，与手机版及 OS3 镜像相互独立。
 
 ## 规格与默认配置
 
 | 项目 | 参数配置 |
 | --- | --- |
 | 默认实例名 / 端口 | `HyperOS_4_Pad9ProMax_API_37` / `emulator-5582` |
-| 工作目录 | `work/os4-pad` |
-| 移植底包 | Android 17 / HyperOS `OS4.0.15.0.XBMCNXM` |
+| 构建目录 | `work/os4-pad-r4-build` |
+| 移植底包 | Android 17 / HyperOS `OS4.0.100.1.XBMCNXM` |
 | 原厂机型标识 | `yingtian` / `M367FC` / Xiaomi Pad 9 Pro Max |
 | 屏幕显示 | 横屏 `3408×2272`，逻辑密度 `400 dpi` |
 | 推荐资源配置 | 4 核 CPU / 4 GiB 内存 / 32 GiB 存储（均可在安装或管理菜单中调大） |
@@ -16,17 +16,17 @@
 
 ### 快速启动与构建
 
-日常使用推荐使用项目启动脚本（或安装器的“启动实例”菜单）：
+使用 [发布的完整包](releases/os4-pad-r4.0.md) 安装后，可通过安装器的「启动实例」或实例目录中的 `Start.command` 打开平板。
+
+从官方 OTA 重建时，先准备 API 36 ARM64 底包与构建依赖，再运行：
 
 ```sh
-./Start-HyperOS4-Pad.command
+python3 scripts/build_os4_pad.py \
+  --zip /path/to/yingtian-ota_full-OS4.0.100.1.XBMCNXM-user-17.0-472fce4e35.zip \
+  --no-configure
 ```
 
-如需从官方 OTA 重新构建系统镜像（需要准备好 API 36 ARM64 底包与构建依赖）：
-
-```sh
-python3 scripts/build_os4_pad.py --weather-angle-libs /path/to/verified-angle-libs
-```
+生产打包步骤见 [发布流程](releasing.md)。
 
 ---
 

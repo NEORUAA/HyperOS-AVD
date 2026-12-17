@@ -1,6 +1,17 @@
 # Release 发布
 
-## 发行版本
+## OS4.0.100.1 完整包
+
+| 内容 | Tag | 发布说明 |
+| --- | --- | --- |
+| Phone | `v0.2.6-a17-hyperos4-hongkong-r7.0` | [Phone r7.0](releases/os4-r7.0.md) |
+| Pad | `pad-v0.1.3-a17-hyperos4-yingtian-r4.0` | [Pad r4.0](releases/os4-pad-r4.0.md) |
+
+两端都更换了官方 OTA 底包，各自递增 r 大版本。独立构建并验证新镜像后，用 `scripts/package_release.py --variant os4-official` 或 `--variant os4-pad` 打包。提供 `--compat-cache-root` 指向已验证的兼容载荷目录，输出清单、完整包分卷和 `SHA256SUMS`。Installer 继续使用 1.3.1。
+
+核对完整包和文件清单后，用已发布版本建立测试实例，实测保数据升级和回滚。Phone 与 Pad 的镜像各发布为 Pre-release，GitHub Latest 继续指向 Installer。
+
+## 历史发布参考（r6.2 / r3.2）
 
 开始迭代前，以 GitHub 上实际公开的 Release 为基准核对 Phone、Pad 和 Installer。源码版本、本地包与草稿不算已发布版本。
 
