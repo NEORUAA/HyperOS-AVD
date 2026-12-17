@@ -581,6 +581,7 @@ core_package_policy() {
         native_status "$feature" "$package" skipped unaudited-ranchu-vendor
         return 0
     fi
+    if [ "$feature" = finddevice ] && [ "$mode" = apply ]; then mode=account-status; fi
     observed=$("$BB" sh "$MODDIR/$feature-policy.sh" "$mode")
     IFS='|' read -r state reason extra <<EOF
 $observed

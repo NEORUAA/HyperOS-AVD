@@ -37,7 +37,7 @@ Apps 每个模块只有一个调度器，为匹配的应用维护隔离的内容
 | GNSS framework | 在释放 HAL monitor 后回调，避免同步回调死锁。`patch_gnss.py` | 已核验 `services.jar` 的 Java/DEX 镜像补丁。 |
 | ART 编译 CPU 策略 | 根据可用 CPU 拓扑配置 dex2oat，保留有效用户 CPU 子集和线程选择。`dex2oat_cpu_policy.py` | 镜像 init 与 Core 共用策略，不写死四核 affinity；安装和编译需实际验证。 |
 | 硬件服务 / 内核 | 缺失 QTI HAL/thermal/provider 的 guard，Millet/iorapd/GNSS extension 能力 probe，窄 SELinux 权限与 goldfish_sync。`patch_boot_services.py`、`check_kernel_services.sh`、`patch_goldfish_sync.py` | 镜像 Java/init/probe/SELinux/内核；Core 管理已核验前置条件和能力探测，不能修补未知内核或替代 root 前基线。 |
-| FindDevice / OOBE | 禁用阻塞状态 Provider，保留 APK 和正常引导；系统更新包需来源、签名和 Provider 合约校验。`os4_defaults.py`、`os4_pad.py` | 镜像首次 PM 扫描及受控初始化，不能依赖用户进系统后手动修复。 |
+| FindDevice / OOBE | 首次引导期间暂时关闭状态查询组件。完成引导后，Core 22 按签名和原厂 APK 摘要匹配，恢复小米账号页依赖的服务和状态查询。 | 仅撤销有项目凭证的隐藏状态，保留用户自行隐藏或停用的包。 |
 | 机型 / 默认值 | 原机 XML、公开身份、稳定随机小米格式序列号、thermal label、60 Hz；按硬件能力配置 AOD，一次性常亮/自然色彩/日志默认值。`config/`、`os4_defaults.py`、`os4_pad.py` | Core + 镜像默认值，迁移旧标记和序列号并保留后续用户选择。Pad 不启用原机不支持的 AOD。 |
 | 背屏资源 / 唤醒 | 物理显示 ID alias、最小 RRO、原几何/cutout/corner、双击唤醒 Java bridge。`rear_display_config.py`、`rear_display_wake.py` | 镜像资源/bridge；Core 校验前置文件并管理服务。物理屏创建和独立窗口仍由 Emulator 提供。 |
 | macOS / Emulator / 存储 | sRGB window/Metal 标记、传感器/虚拟 AC 初值、音频后端、Pad 窗口方向、独立背屏窗口、主屏旋转几何与背屏触摸恢复及用户分区扩容。`host_display.py`、`host_color.py`、`launch.py`、`manage.py` | 宿主层。多屏修复从实际 ARM64 二进制推导接口、调用关系与事件布局，加载前重查内容。扩容同时校验虚拟磁盘和 `/data` ext4。 |

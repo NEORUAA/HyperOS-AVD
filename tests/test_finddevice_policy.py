@@ -52,6 +52,7 @@ p=pathlib.Path(os.environ['FD_METADATA']);m=json.loads(p.read_text());a=sys.argv
 '''
         commands = {
             'id': 'print(0)',
+            'settings': 'print(1)',
             'getprop': "print({'ro.boot.hardware':m['hardware'],'ro.product.cpu.abi':m.get('abi','arm64-v8a'),'ro.mi.os.version.incremental':m.get('firmware','OS4.99.TEST'),'sys.boot_completed':'1'}.get(a[0],''))",
             'dumpsys': r'''
 user='    User 0: installed='+str(m['installed']).lower()+' hidden='+str(m['hidden']).lower()+' suspended='+str(m['suspended']).lower()+' stopped=false enabled='+str(m['enabled'])+' instant=false'
@@ -362,6 +363,20 @@ else:sys.exit(1)
         self.update(hidden=False);(self.state/'receipt.tsv').write_text(row.replace('|prepared','|owned'))
         self.run_policy('apply',False)
         self.assertEqual(self.trace.read_text(),'');self.assertFalse(self.owned_state())
+
+    def test_account_status_restores_only_owned_visibility_after_factory_update(self):
+        if self.feature != 'finddevice':
+            self.skipTest('Only FindDevice provides account status.')
+        self.run_policy('apply')
+        self.apk.write_bytes(b'updated signed apk')
+        pin = hashlib.sha256(self.apk.read_bytes()).hexdigest()
+        self.helper.write_text(self.helper.read_text().replace(policy.account_provider_hashes()[0], pin))
+        self.run_policy('account-status')
+        self.assertEqual(self.trace.read_text().splitlines(), ['hide', 'unhide', 'enable'])
+        self.assertFalse((self.state / 'receipt.tsv').exists())
+        self.update(hidden=True)
+        self.assertIn('user-state-preserved', self.run_policy('account-status').stdout)
+        self.assertEqual(self.trace.read_text().splitlines(), ['hide', 'unhide', 'enable'])
 
     def test_package_contains_compiled_helpers_and_exact_recovery_hash(self):
         from package_native_module import module_files

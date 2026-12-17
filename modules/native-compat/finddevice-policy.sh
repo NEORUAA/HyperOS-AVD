@@ -233,6 +233,48 @@ EOF
     [ "$(snapshot)" = "$(original_snapshot)" ] || { result failed package-restore-unconfirmed; return 1; }
     cleanup_owned; result disabled original-state-restored
 }
+# The signed account client needs both the Binder service and status provider.
+# Keep the first-boot scan override until provisioning has finished.
+account_status() {
+    local now uid apk checksum state hidden installed suspended signer component
+    [ "$FEATURE" = finddevice ] && [ "$(settings get secure user_setup_complete)" = 1 ] ||
+        { result pending setup-incomplete; return 0; }
+    now=$(snapshot) || { result skipped unsupported-package-identity; return 1; }
+    IFS='|' read -r uid apk checksum state hidden installed suspended signer <<EOF
+$now
+EOF
+    case "$checksum" in @ACCOUNT_PROVIDER_HASHES@) ;; *) result skipped unsupported-apk; return 0 ;; esac
+    case "$state:$installed:$suspended" in 0:true:false|1:true:false) ;; *) result skipped user-state-preserved; return 0 ;; esac
+    if [ -e "$STATE/receipt.tsv" ] || [ -L "$STATE/receipt.tsv" ]; then
+        receipt_read && [ "$PHASE" = owned ] &&
+            [ "$OLD_UID|$OLD_APK|$OLD_SIGNER|$OLD_STATE" = "$uid|$apk|$signer|$state" ] ||
+            { result skipped user-state-preserved; return 0; }
+        # A system update changes the file digest, but the factory path, UID
+        # and signing certificate must still match the recorded owner.
+        if [ "$hidden" = true ]; then
+            [ "$(snapshot)" = "$now" ] || return 1
+            pm unhide --user 0 "$PACKAGE" >/dev/null || return 1
+        fi
+        now=$(snapshot) || return 1
+        [ "$now" = "$uid|$apk|$checksum|$state|false|true|false|$signer" ] || return 1
+        cleanup_owned || return 1
+    elif [ "$hidden" = true ]; then
+        result skipped user-state-preserved; return 0
+    fi
+    component="$PACKAGE/.v2.FindDeviceStatusManagerProvider"
+    [ "$(snapshot)" = "$now" ] || return 1
+    if ! dumpsys package "$PACKAGE" | "$BB" awk '
+        /User 0:/ {user=1; next}
+        user && /User [0-9]+:/ {exit}
+        user && /enabledComponents:/ {enabled=1; next}
+        enabled && /Components:/ {enabled=0}
+        enabled && $1=="com.xiaomi.finddevice.v2.FindDeviceStatusManagerProvider" {found=1}
+        END {exit !found}'; then
+        pm enable --user 0 "$component" >/dev/null || return 1
+    fi
+    result ready account-provider-enabled
+}
+
 apply() {
     legacy_receipt apply || { result skipped unreviewed-legacy-policy-state; return 1; }
     local now uid apk checksum state hidden installed suspended signer output command_rc
@@ -286,4 +328,4 @@ if [ -e "$STATE/lock" ] || [ -L "$STATE/lock" ]; then safe_file "$STATE/lock" ||
 exec 8>>"$STATE/lock" || exit 1
 safe_file "$STATE/lock" && [ "$("$BB" stat -c %s "$STATE/lock")" = 0 ] || exit 1
 "$BB" flock -n 8 || { result pending policy-transaction-busy; exit 0; }
-case "$1" in apply) apply ;; restore) restore ;; boot) boot ;; *) exit 1 ;; esac
+case "$1" in account-status) account_status ;; apply) apply ;; restore) restore ;; boot) boot ;; *) exit 1 ;; esac

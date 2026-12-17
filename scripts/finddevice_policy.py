@@ -32,6 +32,13 @@ esac
 '''
 
 
+def account_provider_hashes():
+    """Use only signed factory inputs audited for the account status provider."""
+    from os4_pad import profile as pad
+    from phone_profile import profile as phone
+    return (phone('4.0.100.1.XFRCNXM')['pins']['finddevice_apk'], pad()['pins']['finddevice_apk'])
+
+
 def files(template=None):
     """Bind each disabled-boot callback to its exact canonical helper bytes."""
     directory = ROOT / 'modules/native-compat' if template is None else Path(template)
@@ -53,6 +60,7 @@ def files(template=None):
         body = body.replace('@EXPECTED_APK@', profile['apk']).replace('@OPERATION@', profile['operation'])
         body = body.replace('@PREVIOUS_HELPERS@', helpers).replace('@PREVIOUS_CONTROL_PAIRS@', controls)
         body = body.replace('@RECOVERY_TEMPLATE@', recovery.rstrip('\n'))
+        body = body.replace('@ACCOUNT_PROVIDER_HASHES@', '|'.join(account_provider_hashes()))
         data = body.encode()
         result[feature + '-policy.sh'] = data
         result[feature + '-recovery.sh'] = recovery.replace('@HELPER_SHA256@',

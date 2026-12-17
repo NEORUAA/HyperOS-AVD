@@ -208,7 +208,7 @@ class CorePlatformShellTests(unittest.TestCase):
         _, effects = self.run_platform('core_policies', 'native_privacy_eligible() { return 1; }')
         self.assertEqual(effects, '')
         _, effects = self.run_platform('core_policies', 'native_privacy_eligible() { return 0; }')
-        self.assertEqual(effects, 'finddevice:apply\nvendor-ims:apply\n')
+        self.assertEqual(effects, 'finddevice:account-status\nvendor-ims:apply\n')
         (self.module / 'features.disabled').write_text('finddevice\n')
         _, effects = self.run_platform('core_policies', 'native_privacy_eligible() { return 0; }')
         self.assertTrue(effects.endswith('finddevice:restore\nvendor-ims:apply\n'))

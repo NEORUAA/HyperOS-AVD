@@ -89,6 +89,16 @@ REVIEWED = (
          'vendor-ims': {
              'helper': 'df7f74dfcadfe8a6e5e99554c2c94bba9d890db9cc6a92cb9bb91be7dc0dd424',
              'recovery': '0298786924c969c756456125d46f45361a29a4521b53837471d73fa611f960b9'}}},
+    {'revision': 21,
+     'source_commit': 'fbaa9b66f538641c6d4d7974c6c168f1205e95c2',
+     'source_kind': 'published-firmware-runtime',
+     'package_sha256': 'cef7216a2aeee780c54657e3871b464a626b6ed8b30c2390c24cce7e072b8cd7',
+     'manifest_sha256': 'c017f367f2b722410ef6c9871814d0bf45e650d44e470b54a1465d777100a26f',
+     'checksums_sha256': 'aa262fd12d5c7799f04e28a29f8702134bc6cc42ca11e4c2b9aed90f9156cf3a',
+     'policy_controls': {'finddevice': {'helper': 'c9e549c4b5bc1abeee5984fe97921b976f782212abc39292413bdc9118f2ac31',
+                                        'recovery': '0be81b18324bdb64b7ae2c7375b2718cf2322327cd1c1e1bc4ca0aac135398f3'},
+                         'vendor-ims': {'helper': 'c72ee7a5ab49efdce913b4436ed092ef43a29a53a7cba631297d49c7ef1c8d99',
+                                        'recovery': 'f9513443dd29ec1a4f4117c6f32b672d5e09a28fd427c2b3a603fc0bface6274'}}},
 )
 
 

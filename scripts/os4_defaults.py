@@ -663,6 +663,9 @@ def apply_finddevice_workaround(config, factory_sha256):
     """Skip an unverifiable update locally so unrelated defaults still run."""
     from apply_flutter_fix import root
     from common import adb
+    from finddevice_policy import account_provider_hashes
+    if factory_sha256 in account_provider_hashes():
+        return 'managed-by-core'
     reason = 'unverified package'
     try:
         block = finddevice_package_block(root(config, 'dumpsys package ' + FINDDEVICE))

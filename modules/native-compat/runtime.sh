@@ -1112,7 +1112,7 @@ native_service_lock() {
 }
 
 native_service() {
-    local count=0 previous token stable lock="$MODDIR/service.lock"
+    local count=0 previous token stable setup lock="$MODDIR/service.lock"
     native_guard || return 1
     native_blocked && return 0
     native_assets || { native_log 'Module asset verification failed; preserving all native targets.'; return 1; }
@@ -1130,6 +1130,7 @@ native_service() {
     # token before applying effects so the observer cannot adopt an unhandled
     # update as its initial baseline.
     previous=$(native_package_token)
+    setup=$(settings get secure user_setup_complete)
     core_early || native_log 'A platform capability was preserved or unavailable.'
     core_late || native_log 'A late platform capability was preserved or unavailable.'
     native_blocked && return 0
@@ -1138,6 +1139,10 @@ native_service() {
     while :; do
         sleep "$NATIVE_INTERVAL"
         if native_blocked; then native_cleanup; core_rear_cleanup; core_device_credential_cleanup; core_policy_cleanup; return 0; fi
+        if [ "$setup" != 1 ] && [ "$(settings get secure user_setup_complete)" = 1 ]; then
+            setup=1
+            core_package_policy finddevice com.xiaomi.finddevice
+        fi
         token=$(native_package_token)
         [ "$token" != "$previous" ] || continue
         sleep 2
