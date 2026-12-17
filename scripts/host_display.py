@@ -5,6 +5,8 @@ from an SDK version, UUID, or a pinned file offset. Unsupported layouts fail
 closed. This module only reads the executable; it does not patch SDK files.
 """
 
+from __future__ import annotations
+
 import hashlib
 from pathlib import Path
 import struct
