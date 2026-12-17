@@ -16,10 +16,9 @@ import common
 
 from common import (ROOT, REPO_ROOT, DEFAULT_NAME, DEFAULT_PORT, OS4_NAME, OS4_PORT, OS4_SOURCE, avd_home, fetch_ksu, firmware_idle,
                     host_check, port_free, sdk_path, sha256)
+from os4_pad import LEGACY_HYPEROS as PAD_HYPEROS, SOURCE as PAD_SOURCE
 
-PAD_SOURCE = 'official-yingtian-ota'
 PAD_VARIANT = 'os4-pad'
-PAD_HYPEROS = 'OS4.0.15.0.XBMCNXM'
 PAD_FAMILY = 'os4-yingtian-api37-ranchu-4k'
 
 
@@ -64,7 +63,7 @@ def validate_phone_manifest(manifest, build):
         # The receipt identifies an audited producer and bytecode recipe, while
         # the selected profile records this release's actual OTA provenance.
         try:
-            validate_image_receipt(build['boot_service_fix'])
+            validate_image_receipt(build['boot_service_fix'], source_sha256=selected['pins']['services'])
         except RuntimeError as error:
             raise RuntimeError('Invalid official OS4 r4 boot service profile.') from error
         if not forward:
@@ -89,6 +88,31 @@ def validate_phone_manifest(manifest, build):
             or not isinstance(minimum, str) or not re.fullmatch(r'\d+\.\d+\.\d+', minimum)
             or tuple(map(int, minimum.split('.'))) < floor):
         raise RuntimeError('Invalid official OS4 ' + ('r4' if repaired else 'r3') + ' upgrade profile.')
+
+
+def validate_pad_manifest(manifest, build):
+    """Validate new Pad provenance without changing the frozen legacy schema."""
+    compatibility = manifest.get('compatibility', {})
+    minimum = compatibility.get('minimum_installer', '')
+    if (not re.fullmatch(r'pad-v\d+\.\d+\.\d+-a17-hyperos4-yingtian-r\d+(?:\.\d+)*', manifest['version'])
+            or type(manifest['format']) is not int or manifest['format'] != 3
+            or manifest.get('source') != PAD_SOURCE
+            or manifest.get('source_device') != 'yingtian'
+            or build.get('device') != 'yingtian'
+            or compatibility.get('userdata_family') != PAD_FAMILY
+            or compatibility.get('runtime_in_bundle') is not True
+            or not isinstance(minimum, str)
+            or not re.fullmatch(r'\d+\.\d+\.\d+', minimum)
+            or tuple(map(int, minimum.split('.'))) < (1, 1, 0)):
+        raise RuntimeError('Invalid official OS4 Pad release profile.')
+    if build.get('hyperos') == PAD_HYPEROS:
+        return
+    from bundle_runtime import has_protocol
+    from os4_pad import profile_from_build, source_receipt
+    profile = profile_from_build(build)
+    if (not has_protocol(manifest)
+            or any(build.get(key) != value for key, value in source_receipt(profile).items())):
+        raise RuntimeError('Invalid official OS4 Pad source receipt.')
 
 
 def load_manifest(value):
@@ -143,20 +167,7 @@ def validate_manifest(manifest):
                 or 'config/avd.ini' not in manifest.get('files', {})):
             raise RuntimeError('Invalid official OS4 release profile.')
         if source == PAD_SOURCE:
-            compatibility = manifest.get('compatibility', {})
-            minimum = compatibility.get('minimum_installer', '')
-            if (not re.fullmatch(r'pad-v\d+\.\d+\.\d+-a17-hyperos4-yingtian-r\d+(?:\.\d+)*', manifest['version'])
-                    or type(manifest['format']) is not int or manifest['format'] != 3
-                    or manifest.get('source') != PAD_SOURCE
-                    or manifest.get('source_device') != 'yingtian'
-                    or build.get('device') != 'yingtian'
-                    or manifest.get('hyperos') != PAD_HYPEROS
-                    or compatibility.get('userdata_family') != PAD_FAMILY
-                    or compatibility.get('runtime_in_bundle') is not True
-                    or not isinstance(minimum, str)
-                    or not re.fullmatch(r'\d+\.\d+\.\d+', minimum)
-                    or tuple(map(int, minimum.split('.'))) < (1, 1, 0)):
-                raise RuntimeError('Invalid official OS4 Pad release profile.')
+            validate_pad_manifest(manifest, build)
         else:
             validate_phone_manifest(manifest, build)
     elif (manifest.get('android_api', 36) != 36 or manifest.get('variant', 'os3') != 'os3'

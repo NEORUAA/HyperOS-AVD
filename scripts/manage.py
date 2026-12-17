@@ -682,11 +682,16 @@ def compatible(old, new, *, firmware_specific=True):
         allowed = new['compatibility'].get('upgrade_from', [])
         if not policy and old['version'] != new['version'] and old['version'] not in allowed:
             raise RuntimeError('This source release has not been validated for this data-preserving upgrade.')
+    if firmware_specific and new.get('variant') == 'os4-pad' and firmware_change(old, new):
+        firmware_upgrade_profiles(old, new)
 
 
 def firmware_change(old, new):
-    return (new.get('compatibility', {}).get('module_upgrade_preflight') == MODULE_UPGRADE_PREFLIGHT
-            and old.get('hyperos') != new.get('hyperos'))
+    # Pad changes are dispatched by the verified runtime. The published
+    # installer only understands the phone-specific wire preflight marker.
+    return (old.get('hyperos') != new.get('hyperos') and (
+        new.get('variant') == 'os4-pad'
+        or new.get('compatibility', {}).get('module_upgrade_preflight') == MODULE_UPGRADE_PREFLIGHT))
 
 
 def upgrade_transaction(root, folder, name, port):
@@ -863,13 +868,17 @@ def prepare_module_upgrade(root, old, new, name, port, sdk, folder):
 
 def firmware_upgrade_profiles(old, new):
     """Authenticate a forward source change independently of release revisions."""
-    from phone_profile import profile_from_build
-    if any(value.get('variant') != 'os4-official' for value in (old, new)):
+    variant = new.get('variant')
+    if old.get('variant') != variant or variant not in ('os4-official', 'os4-pad'):
         raise RuntimeError('Unsupported firmware family for owned module migration.')
+    if variant == 'os4-pad':
+        from os4_pad import profile_from_build
+    else:
+        from phone_profile import profile_from_build
     selected = tuple(profile_from_build(value.get('build', {})) for value in (old, new))
     if any(value.get('hyperos') != profile['hyperos'] for value, profile in zip((old, new), selected)):
         raise RuntimeError('Firmware manifest and source profile disagree.')
-    order = lambda profile: tuple(int(part) for part in profile['hyperos'].split('.')[:4])
+    order = lambda profile: tuple(map(int, profile['hyperos'].removeprefix('OS').split('.')[:4]))
     if order(selected[0]) >= order(selected[1]):
         raise RuntimeError('Unsupported firmware pair: only registered forward sources may migrate.')
     return selected
@@ -1081,6 +1090,9 @@ def _stage_module_upgrade(root, old, new, name, port, sdk, folder, profile, *, l
         else:
             receipt = audit_firmware_modules(config, old, root,
                 **({'guarded_ids': {item['id'] for item in guarded}} if guarded else {}))
+            if old.get('variant') == 'os4-pad':
+                from os4_pad import profile_from_build, stage_serial_upgrade
+                stage_serial_upgrade(config, profile, profile_from_build(new['build']))
         # Retained users may have changed all three awake settings. Declare
         # them seeded before the new runtime boots; never rewrite their values.
         from os4_defaults import AWAKE_STAMP

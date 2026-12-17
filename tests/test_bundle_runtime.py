@@ -572,6 +572,37 @@ Path(a.report).write_text(json.dumps({'schema': 1, 'protocol': r['protocol'], 'b
             self.assertEqual(setup.read_install_manifest(str(path))[0], manifest)
             self.assertEqual(setup.read_manifest(str(path))[0], manifest)
 
+    def test_new_pad_base_dispatches_a_verified_upgrade_without_new_envelope_fields(self):
+        from os4_pad import PROFILE, profile, source_receipt
+        from package_release import default_release_version
+
+        with tempfile.TemporaryDirectory() as directory:
+            _, manifest = self.bundle(Path(directory) / 'bundle', 'os4-pad')
+            old = copy.deepcopy(manifest)
+            old['version'] = default_release_version('os4-pad', old)
+            old['build'].update(source_receipt(PROFILE))
+            target = profile()
+            manifest['hyperos'] = target['hyperos']
+            manifest['version'] = default_release_version('os4-pad', manifest)
+            manifest['build'].update(source_receipt(target))
+            manifest['compatibility']['upgrade_from'] = []
+
+            self.assertEqual(protocol.validate_envelope(manifest), manifest)
+            self.assertEqual(setup.validate_manifest(manifest), manifest)
+            manage.compatible(old, manifest, firmware_specific=False)
+            manage.compatible(old, manifest)
+            self.assertTrue(manage.firmware_change(old, manifest))
+            self.assertFalse(manage.firmware_change(manifest, manifest))
+            with self.assertRaisesRegex(RuntimeError, 'downgrade'):
+                manage.compatible(manifest, old)
+
+            old['build']['archive_sha256'] = '0' * 64
+            with self.assertRaisesRegex(RuntimeError, 'provenance'):
+                manage.compatible(old, manifest)
+            manifest['build']['identity_source_sha256'] = {}
+            with self.assertRaisesRegex(RuntimeError, 'source receipt'):
+                setup.validate_manifest(manifest)
+
     def test_future_installer_version_does_not_raise_protocol_baseline(self):
         import package_release
         from test_os4_pad import build_info
