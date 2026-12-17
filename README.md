@@ -16,7 +16,7 @@
 
 Pad 采用独立的 `pad-v*` 版本号，手机与 OS3 沿用 `v*` 版本号。各版本镜像与用户数据完全独立，支持多实例共存。发布镜像均在 [GitHub Releases](https://github.com/NEORUAA/HyperOS-AVD/releases) 提供分卷下载，请不要混用不同 Release 的分卷文件。
 
-[Phone r7.1](docs/releases/os4-r7.1.md) 与 [Pad r4.1](docs/releases/os4-pad-r4.1.md) 修复小米账号页闪退，更新至 **KernelSU 3.3.2、Core 22 和 Apps 9**。首次安装时，安装器会自动获取完整基包和增量包。
+[Phone r7.1](docs/releases/os4-r7.1.md) 与 [Pad r4.1](docs/releases/os4-pad-r4.1.md) 修复小米账号页闪退和退出登录时的卡顿，更新至 **KernelSU 3.3.2、Core 23 和 Apps 9**。首次安装时，安装器会自动获取完整基包和增量包。
 
 ## Pad OS4 截图
 

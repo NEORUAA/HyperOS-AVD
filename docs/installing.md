@@ -60,6 +60,8 @@ chmod +x Install.command
 
 ### 只启动手机主屏
 
+原厂引导需要背屏。首次启动时请完成引导，正常重启后再使用无背屏模式。
+
 在源码目录运行 `./Start-HyperOS4-Official-No-Rear.command`，或给 `./Start-HyperOS4-Official.command` 加上 `--no-rear-display`。使用支持该参数的实例运行包时，也可以在实例目录运行 `./Start.command --no-rear-display`。下次正常启动即可恢复背屏。
 
 ### 触控板手势
