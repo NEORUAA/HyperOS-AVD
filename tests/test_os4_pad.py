@@ -48,7 +48,7 @@ class TabletProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
             (folder / 'local').mkdir()
-            (folder / 'local/build.json').write_text(json.dumps({'source': os4_pad.SOURCE, 'device': os4_pad.PROFILE['device']}))
+            (folder / 'local/build.json').write_text(json.dumps(os4_pad.source_receipt(os4_pad.PROFILE)))
             commands = []
 
             def root(config, command):
@@ -265,6 +265,37 @@ class TabletProfileTests(unittest.TestCase):
                     os4_pad.apply_serial({'name': 'Renamed Pad', 'port': 6000})
                 self.assertEqual(root.call_count, 5)
 
+    def test_release_upgrade_stages_exact_legacy_serial_hook_for_both_firmwares(self):
+        from core_platform import STATE, digest, serial_record
+        previous, current = os4_pad.profile(os4_pad.LEGACY_HYPEROS), os4_pad.profile()
+        config = {'name': 'Renamed Pad'}
+        state = {'revision': 1, 'source': SOURCE, 'hyperos': previous['hyperos'],
+                 'serial_number': '69704/F6X601467'}
+        original = os4_pad.serial_script(state, selected=previous)
+        saved = {os4_pad.SERIAL_FILE: json.dumps(state) + '\n', os4_pad.SERIAL_EARLY: original,
+                 STATE + '/serial.record': None}
+        with mock_patch('core_platform.read_record', side_effect=lambda root, config, path: saved[path]), \
+                mock_patch('core_platform.atomic_write') as write:
+            self.assertEqual(os4_pad.stage_serial_upgrade(config, previous, current), {'status': 'staged'})
+            _, _, path, staged, guard, checksum = write.call_args.args
+            self.assertEqual(path, os4_pad.SERIAL_EARLY)
+            self.assertEqual(checksum, digest(original))
+            self.assertIn(previous['hyperos'] + '|' + current['hyperos'], staged)
+            self.assertIn(state['serial_number'], staged)
+            self.assertIn(digest(saved[os4_pad.SERIAL_FILE]), guard)
+            self.assertIn(staged, os4_pad.owned_serial_scripts(state))
+            self.assertEqual(write.call_args.kwargs, {'executable': True})
+            subprocess.run(['sh', '-n'], input=staged, text=True, check=True)
+            write.reset_mock()
+            saved[os4_pad.SERIAL_EARLY] = staged
+            self.assertEqual(os4_pad.stage_serial_upgrade(config, previous, current), {'status': 'staged'})
+            saved[os4_pad.SERIAL_EARLY] = staged + '# custom\n'
+            with self.assertRaisesRegex(RuntimeError, 'Unreviewed tablet serial startup hook'):
+                os4_pad.stage_serial_upgrade(config, previous, current)
+            saved.update({os4_pad.SERIAL_EARLY: None, STATE + '/serial.record': serial_record(state['serial_number'])})
+            self.assertEqual(os4_pad.stage_serial_upgrade(config, previous, current), {'status': 'core'})
+            write.assert_not_called()
+
     def test_serial_first_install_stages_and_validates_before_use(self):
         serial = '69704/F6X601467'
         responses = ['ranchu', 'yingtian', os4_pad.PROFILE['hyperos'], '', '', '', '', serial, serial, serial]
@@ -420,6 +451,20 @@ def source_profile(props, metadata):
     return {'source_sha256': {name: hashlib.sha256(data).hexdigest() for name, data in sources.items()}, 'properties': identity_values(props, metadata)}
 
 class PadIdentitySourcesTests(unittest.TestCase):
+
+    def test_registry_authenticates_both_published_source_generations(self):
+        legacy = os4_pad.profile(os4_pad.LEGACY_HYPEROS)
+        current = os4_pad.profile()
+        self.assertGreater(int(current['hyperos'].split('.')[2]), int(legacy['hyperos'].split('.')[2]))
+        for selected in (legacy, current):
+            receipt = os4_pad.source_receipt(selected)
+            self.assertEqual(os4_pad.profile_from_build(receipt), selected)
+            self.assertEqual(os4_pad.profile_for_archive(receipt['archive_sha256']), selected)
+            self.assertEqual(hashlib.sha256(os4_pad.model_config(selected)).hexdigest(),
+                             receipt['model_xml_sha256'])
+        with self.assertRaisesRegex(RuntimeError, 'Unverified yingtian build provenance'):
+            os4_pad.profile_from_build({**os4_pad.source_receipt(current),
+                                       'archive_sha256': legacy['source_archive_sha256']})
 
     def setUp(self):
         self.props, self.metadata = identity_fixture()

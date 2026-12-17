@@ -41,10 +41,11 @@ class PhoneBuilderIsolationTests(unittest.TestCase):
         new = candidate_defaults({'hyperos': '4.0.18.0.XFRCNXM'}, REPO)
         self.assertEqual(old, (REPO / 'work/os4-official', 'HyperOS_4_Official_API_37', 5574))
         self.assertEqual(new, (REPO / 'work/os4-r3-build', 'HyperOS_4_R3_API_37', 5584))
-        latest = candidate_defaults({'hyperos': '4.0.24.0.XFRCNXM'}, REPO)
-        self.assertEqual(latest, (REPO / 'work/os4-r6-build', 'HyperOS_4_R6_API_37', 5584))
-        self.assertNotEqual(latest[0], old[0])
-        self.assertNotEqual(latest[0], new[0])
+        r6 = candidate_defaults({'hyperos': '4.0.24.0.XFRCNXM'}, REPO)
+        self.assertEqual(r6, (REPO / 'work/os4-r6-build', 'HyperOS_4_R6_API_37', 5584))
+        latest = candidate_defaults({'hyperos': '4.0.100.1.XFRCNXM'}, REPO)
+        self.assertEqual(latest, (REPO / 'work/os4-r7-build', 'HyperOS_4_R7_API_37', 5584))
+        self.assertEqual(len({entry[0] for entry in (old, new, r6, latest)}), 4)
         self.assertTrue(all((previous != candidate for previous, candidate in zip(old, new))))
         with self.assertRaisesRegex(RuntimeError, 'No isolated build defaults'):
             candidate_defaults({'hyperos': 'unverified'}, REPO)
@@ -250,7 +251,7 @@ class PhoneProfileTests(unittest.TestCase):
                     read.assert_not_called()
 
     def test_new_build_cannot_omit_archive_identity(self):
-        for version in ('4.0.18.0.XFRCNXM', '4.0.24.0.XFRCNXM'):
+        for version in ARCHIVES.keys() - {'4.0.17.0.XFRCNXM'}:
             with self.subTest(version=version), self.assertRaisesRegex(RuntimeError, 'archive identity'):
                 profile_from_build({'source': 'official-hongkong-ota', 'hyperos': version})
 
@@ -287,7 +288,8 @@ class PhoneProfileTests(unittest.TestCase):
 
     def test_new_firmware_must_match_its_own_archive(self):
         with self.assertRaisesRegex(RuntimeError, 'archive identity'):
-            profile_from_build({'source': 'official-hongkong-ota', 'hyperos': '4.0.24.0.XFRCNXM', 'archive_sha256': ARCHIVES['4.0.18.0.XFRCNXM']})
+            profile_from_build({'source': 'official-hongkong-ota', 'hyperos': '4.0.100.1.XFRCNXM',
+                                'archive_sha256': ARCHIVES['4.0.24.0.XFRCNXM']})
 
     def test_runtime_policy_requires_exact_registered_archive_and_native_pins(self):
         for version in ARCHIVES:

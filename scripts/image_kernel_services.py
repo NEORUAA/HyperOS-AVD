@@ -8,11 +8,12 @@ PATH = '/system/etc/hyperos-kernel-services.sh'
 PROBE_PATH = '/system/bin/hyperos_kernel_probe'
 
 
-def recipes():
+def recipes(receipts=None):
     """Use only the image producer's fully authenticated immutable file sets."""
     from patch_boot_services import image_receipts, validate_image_receipt
     values, seen = [], set()
-    for value in image_receipts():
+    receipts = image_receipts() if receipts is None else receipts
+    for value in receipts:
         receipt = validate_image_receipt(value)
         pins = {item['path']: item['after'] for item in receipt['targets'].values()}
         pins[PROBE_PATH] = receipt['probe_sha256']
@@ -34,9 +35,9 @@ def recipes():
     return tuple(values)
 
 
-def image_script():
+def image_script(values=None):
     """Produce a KSU-independent helper without firmware or public-model gates."""
-    values = recipes()
+    values = recipes() if values is None else values
     paths = sorted(values[0][1])
     lines = ['''#!/system/bin/sh
 # Generated from canonical boot-service receipts; no userdata dependency.
@@ -100,10 +101,13 @@ def accepted_hashes(build=None):
     values = [image_script_sha256()]
     if build is not None and build.get('boot_service_fix') is not None:
         from phone_profile import profile, profile_from_build
-        from patch_boot_services import image_receipt, validate_image_receipt
+        from patch_boot_services import IMAGE_RECIPES, image_receipt, image_receipts, validate_image_receipt
         selected = profile_from_build(build)
         historical = profile('4.0.18.0.XFRCNXM')
         marker = build.get('boot_service_fix')
+        legacy_receipts = image_receipts(include_new=False)
+        if selected['pins']['services'] not in IMAGE_RECIPES and marker in legacy_receipts:
+            values.append(hashlib.sha256(image_script(recipes(legacy_receipts))).hexdigest())
         if (selected == historical and marker is not None
                 and validate_image_receipt(marker) == image_receipt()):
             from apply_boot_service_fix import KERNEL_SCRIPT_HASHES, KERNEL_SCRIPT_SHA256

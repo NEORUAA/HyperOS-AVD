@@ -11,6 +11,12 @@ import subprocess
 import zipfile
 
 
+IDENTITY_PATHS = {'system': '/system/build.prop', 'product': '/etc/build.prop',
+                  'system_ext': '/etc/build.prop', 'vendor': '/build.prop',
+                  'odm': '/etc/build.prop', 'mi_ext': '/etc/build.prop'}
+SOURCE_PARTITIONS = ('system', 'system_ext', 'product', 'mi_ext', 'mi_product', 'vendor', 'odm')
+
+
 def validate_workspace_firmware(profile, workspace, repo):
     """Allow renamed workspaces without overwriting another firmware family."""
     workspace, repo = Path(workspace).resolve(), Path(repo).resolve()
@@ -140,17 +146,25 @@ def settings_replacements(sdk, folder):
 def main():
     repo = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--zip', type=Path, default=repo / 'yingtian-ota_full-OS4.0.15.0.XBMCNXM-user-17.0-748c6d2437.zip')
-    parser.add_argument('--workspace', type=Path, default=repo / 'work/os4-pad')
+    parser.add_argument('--zip', type=Path, help='Verified original yingtian OTA; defaults to the current profile')
+    parser.add_argument('--partitions', type=Path, help='Reuse existing extracted source partitions')
+    parser.add_argument('--workspace', type=Path, help='Separate build workspace for the selected OTA')
     parser.add_argument('--name', help='New ASCII AVD name; otherwise preserve the saved instance name')
     parser.add_argument('--port', type=int, help='Free even console port; otherwise preserve the saved instance port')
+    parser.add_argument('--no-configure', action='store_true',
+                        help='Build firmware without registering or reconfiguring an AVD')
     parser.add_argument('--diagnostic-adb', action='store_true')
     parser.add_argument('--weather-angle-libs', type=Path,
                         help='Directory containing the two verified private Weather ANGLE libraries')
     args = parser.parse_args()
-    workspace = args.workspace.resolve()
-    from os4_pad import PROFILE
-    validate_workspace_firmware(PROFILE, workspace, repo)
+    from build_os4_official import archive_digest
+    from os4_pad import LEGACY_HYPEROS, NAME, PORT, SOURCE, profile, profile_for_archive
+    source_zip = (args.zip or repo / profile()['archive']).resolve()
+    selected = profile_for_archive(archive_digest(source_zip))
+    legacy = selected['hyperos'] == LEGACY_HYPEROS
+    default_workspace = repo / ('work/os4-pad' if legacy else 'work/os4-pad-r4-build')
+    workspace = (args.workspace or default_workspace).resolve()
+    validate_workspace_firmware(selected, workspace, repo)
     os.environ['HYPEROS_AVD_WORKSPACE'] = str(workspace)
     from common import ROOT, avd_home, firmware_idle, host_check, port_free, sdk_path, sha256
     from build_image import erofs
@@ -159,8 +173,7 @@ def main():
     from erofs_image import build
     from init_userdata import create
     from lp_image import pack, unpack
-    from os4_pad import (FINDDEVICE_SHA256, NAME, PORT, PROFILE, SOURCE,
-                         model_config, properties, current_refresh_script, template)
+    from os4_pad import model_config, properties, current_refresh_script, source_receipt, template
     from patch_gnss import patch as patch_gnss
     from patch_composer import build_vendor as composer_vendor
     from patch_camera_scene import build_vendor as scene_vendor
@@ -168,14 +181,66 @@ def main():
     from patch_flutter import patch as flutter_patch
     from patch_pad_hwui import patch as hwui_patch
     from patch_assistant import APK as ASSISTANT_APK, image_replacements as assistant_replacements
-    from setup import configure, select_build_instance
+    from setup import configure, select_build_instance, start_instruction
     host_check()
-    instance_name, instance_port = select_build_instance(SOURCE, NAME, PORT)
+    default_name, default_port = (NAME, PORT) if legacy else ('HyperOS_4_Pad_R4_API_37', 5586)
+    instance_name, instance_port = select_build_instance(SOURCE, default_name, default_port)
     instance_name = args.name if args.name is not None else instance_name
     instance_port = args.port if args.port is not None else instance_port
-    validate_candidate(instance_name, instance_port, ROOT, avd_home())
+    validate_candidate(instance_name, instance_port, ROOT, None if args.no_configure else avd_home())
     firmware_idle(instance_port)
     port_free(instance_port)
+    with zipfile.ZipFile(source_zip) as archive:
+        metadata_bytes = archive.read('META-INF/com/android/metadata')
+        metadata = dict(line.split('=', 1) for line in metadata_bytes.decode().splitlines()
+                        if '=' in line)
+    if metadata.get('pre-device') != 'yingtian' or metadata.get('post-sdk-level') != '37':
+        raise RuntimeError('Unexpected official tablet OTA metadata.')
+    base = sdk_path() / 'system-images/android-36/google_apis_playstore/arm64-v8a'
+    if 'Pkg.Revision=7' not in (base / 'source.properties').read_text().splitlines():
+        raise RuntimeError('Use the verified API 36 ARM64 revision 7 hardware base.')
+    version = selected['hyperos'].removeprefix('OS').rsplit('.', 1)[0].removesuffix('.0')
+    partitions = (args.partitions or ROOT / 'input' / ('yingtian-' + version)).resolve()
+    if any(not (partitions / (name + '.img')).is_file() for name in SOURCE_PARTITIONS):
+        dumper = repo / 'tools/payload-dumper-go'
+        if args.partitions or not dumper.is_file():
+            raise RuntimeError('Extract the verified yingtian OTA partitions with payload-dumper-go first.')
+        subprocess.run([str(dumper), '-c', '2', '-p', ','.join(SOURCE_PARTITIONS),
+                        '-o', str(partitions), str(source_zip)], check=True)
+    system = partitions / 'system.img'
+    identity_sources = {name: erofs(partitions / (name + '.img'), path)
+                        for name, path in IDENTITY_PATHS.items()}
+    prop, product = (identity_sources[part] for part in ('system', 'product'))
+    if b'ro.build.version.sdk=37\n' not in prop or selected['hyperos'].encode() not in product:
+        raise RuntimeError('Unexpected yingtian partition version.')
+    verify_identity_sources(selected, identity_sources, metadata_bytes)
+
+    def original(partition, path, pin):
+        data = erofs(partitions / (partition + '.img'), path)
+        expected = selected['pins'].get(pin)
+        if expected is not None and hashlib.sha256(data).hexdigest() != expected:
+            raise RuntimeError('Unverified yingtian OTA file: ' + path)
+        return data
+
+    # Vulkan defaults require the pinned preload branch before any image edits.
+    hwui = original('system', '/system/lib64/libhwui.so', 'hwui')
+    patched_hwui = hwui_patch(hwui)
+    hwui_before = hashlib.sha256(hwui).hexdigest()
+    hwui_receipt = {'before': hwui_before, 'after': hashlib.sha256(patched_hwui).hexdigest()}
+    if not legacy:
+        from patch_pad_hwui import preload_receipt
+        hwui_receipt = preload_receipt(hwui_before)
+    original_xml = erofs(partitions / 'product.img', '/etc/device_features/yingtian.xml')
+    if original_xml != model_config(selected):
+        raise RuntimeError('The tablet model XML must match the official OTA exactly.')
+    engine = original('system_ext', '/lib64/libhyper_os_flutter.so', 'flutter')
+    engine_hash = hashlib.sha256(engine).hexdigest()
+    patched = flutter_patch(engine)
+    del hwui, engine
+    assistant_edits, assistant_manifest = assistant_replacements(original(
+        'product', ASSISTANT_APK.removeprefix('/product'), 'assistant_apk'),
+        source=SOURCE, firmware=selected)
+    original('product', '/priv-app/MIUIFindDeviceCN/MIUIFindDeviceCN.apk', 'finddevice_apk')
     for name in ('work', 'images', 'logs', 'config', 'local', 'tools'):
         (ROOT / name).mkdir(parents=True, exist_ok=True)
     if args.weather_angle_libs:
@@ -187,39 +252,6 @@ def main():
         destination.mkdir(exist_ok=True)
         for name in ANGLE:
             shutil.copy2(args.weather_angle_libs / name, destination / name)
-    if sha256(args.zip) != PROFILE['source_archive_sha256']:
-        raise RuntimeError('Use the original supplied yingtian OS4.0.15.0 full OTA.')
-    with zipfile.ZipFile(args.zip) as archive:
-        metadata_bytes = archive.read('META-INF/com/android/metadata')
-        metadata = dict(line.split('=', 1) for line in metadata_bytes.decode().splitlines()
-                        if '=' in line)
-    if metadata.get('pre-device') != 'yingtian' or metadata.get('post-sdk-level') != '37':
-        raise RuntimeError('Unexpected official tablet OTA metadata.')
-    base = sdk_path() / 'system-images/android-36/google_apis_playstore/arm64-v8a'
-    if 'Pkg.Revision=7' not in (base / 'source.properties').read_text().splitlines():
-        raise RuntimeError('Use the verified API 36 ARM64 revision 7 hardware base.')
-    partitions = ROOT / 'input/yingtian-4.0.15'
-    required = ('system', 'system_ext', 'product', 'mi_ext', 'mi_product', 'vendor', 'odm')
-    if any(not (partitions / (name + '.img')).is_file() for name in required):
-        subprocess.run([str(repo / 'tools/payload-dumper-go'), '-c', '2', '-p',
-                        ','.join(required), '-o', str(partitions), str(args.zip)], check=True)
-    system = partitions / 'system.img'
-    prop = erofs(system, '/system/build.prop')
-    product = erofs(partitions / 'product.img', '/etc/build.prop')
-    if b'ro.build.version.sdk=37\n' not in prop or PROFILE['hyperos'].encode() not in product:
-        raise RuntimeError('Unexpected yingtian partition version.')
-    identity_sources = {'system': prop, 'product': product,
-                        'system_ext': erofs(partitions / 'system_ext.img', '/etc/build.prop'),
-                        'vendor': erofs(partitions / 'vendor.img', '/build.prop'),
-                        'odm': erofs(partitions / 'odm.img', '/etc/build.prop'),
-                        'mi_ext': erofs(partitions / 'mi_ext.img', '/etc/build.prop')}
-    verify_identity_sources(PROFILE, identity_sources, metadata_bytes)
-    # Vulkan defaults require the pinned preload branch before any image edits.
-    hwui = erofs(system, '/system/lib64/libhwui.so')
-    patched_hwui = hwui_patch(hwui)
-    original_xml = erofs(partitions / 'product.img', '/etc/device_features/yingtian.xml')
-    if original_xml != model_config():
-        raise RuntimeError('The tablet model XML must match the official OTA exactly.')
     mi_ext = identity_sources['mi_ext']
     keys = (b'ro.product.mod_device', b'ro.build.version.incremental',
             b'ro.build.version.smr_baseversion', b'persist.sys.pre_startup')
@@ -237,6 +269,7 @@ def main():
         raise RuntimeError('Unexpected ranchu vendor layout.')
     vendor.write_bytes(data.replace(fstab, merged_fstab(fstab)).replace(
         b'ro.zygote.disable_gl_preload=1', b'ro.zygote.disable_gl_preload=0'))
+    del data
     vendor_fixes = {}
     for name, builder in (('composer', composer_vendor), ('scene', scene_vendor), ('audio', audio_vendor)):
         destination = ROOT / 'work' / ('vendor-' + name + '.img')
@@ -252,19 +285,13 @@ def main():
                         b'media.settings.xml=/vendor/etc/media_profiles_V1_0.xml')
     if args.diagnostic_adb:
         prop = prop.replace(b'ro.adb.secure=1', b'ro.adb.secure=0')
-    put('system/build.prop', properties(prop), 0o600)
+    put('system/build.prop', properties(prop, selected), 0o600)
     put('product/etc/build.prop', product)
     put('product/etc/device_features/emu64a.xml', original_xml)
     put('system/lib64/libhwui.so', patched_hwui,
         label='u:object_r:system_lib_file:s0')
-    engine = erofs(partitions / 'system_ext.img', '/lib64/libhyper_os_flutter.so')
-    engine_hash = hashlib.sha256(engine).hexdigest()
-    patched = flutter_patch(engine)
     put('system_ext/lib64/libhyper_os_flutter.so', patched,
         label='u:object_r:system_lib_file:s0')
-    assistant_edits, assistant_manifest = assistant_replacements(erofs(
-        partitions / 'product.img', ASSISTANT_APK.removeprefix('/product')),
-        source=SOURCE)
     edits.update(assistant_edits)
     setup_name = 'init.ranchu.adb.setup.sh'
     put('system_ext/bin/' + setup_name, erofs(ROOT / 'work/base/system_ext.img', '/bin/' + setup_name),
@@ -281,9 +308,6 @@ def main():
     init += b'\n' + erofs(ROOT / 'work/base/system_ext.img', '/etc/init/init.system_ext.radio.rc')
     from os4_defaults import (COMPONENT_XML, GRADIENT_BLUR_INIT, REFRESH_INIT,
                               disable_debug_console)
-    finddevice = erofs(partitions / 'product.img', '/priv-app/MIUIFindDeviceCN/MIUIFindDeviceCN.apk')
-    if hashlib.sha256(finddevice).hexdigest() != FINDDEVICE_SHA256:
-        raise RuntimeError('Unexpected tablet FindDevice APK.')
     put('product/etc/permissions/hyperos_avd_components.xml', COMPONENT_XML)
     init = disable_debug_console(init)
     init += b'\non post-fs-data\n    setprop persist.sys.usb.config adb\n    setprop sys.usb.config adb\n'
@@ -298,7 +322,7 @@ def main():
     ksu = prepare_kernelsu(repo, ROOT)
     shutil.copytree(repo / 'tools/smali', ROOT / 'tools/smali', dirs_exist_ok=True)
     services = ROOT / 'work/services-original.jar'
-    services.write_bytes(erofs(system, '/system/framework/services.jar'))
+    services.write_bytes(original('system', '/system/framework/services.jar', 'services'))
     put('system/framework/services.jar', patch_gnss(services, ROOT / 'work/services-gps-fixed.jar'))
     from os4_boot_policy import (INIT_PATH, init_files,
                                 image_replacements as boot_policy_replacements)
@@ -326,25 +350,26 @@ def main():
     create()
     pack(base / 'system.img', ROOT / 'images/system.img', [
          ('system', image), ('vendor', vendor), ('system_dlkm', ROOT / 'work/base/system_dlkm.img')])
-    (ROOT / 'config/avd.ini').write_text(template((repo / 'config/avd.ini').read_text()))
-    manifest = {'source': SOURCE, 'device': 'yingtian', 'android_api': 37,
+    (ROOT / 'config/avd.ini').write_text(template((repo / 'config/avd.ini').read_text(),
+                                                  storage='6G' if legacy else '32G'))
+    manifest = {**source_receipt(selected), 'android_api': 37,
         'kernelsu_marker_fix': ksu['receipt'],
-        'hyperos': PROFILE['hyperos'], 'archive_sha256': PROFILE['source_archive_sha256'],
-        'display': PROFILE['display'], 'model_xml_sha256': PROFILE['model_xml_sha256'],
-        'identity_source_sha256': PROFILE['source_sha256'],
         'hardware_base_api': 36, 'kernel_page_size': 4096,
         'vendor_fixes': vendor_fixes, 'gnss_patch': True, 'experimental': True,
         'finddevice_provider_disabled': True,
-        'hwui': {'before': hashlib.sha256(hwui).hexdigest(),
-                 'after': hashlib.sha256(patched_hwui).hexdigest()},
+        'hwui': hwui_receipt,
         'flutter_engine': {'before': engine_hash, 'after': hashlib.sha256(patched).hexdigest()},
         'assistant_render_fix': assistant_manifest,
         'avd_defaults': default_manifest,
         'adb_authentication': not args.diagnostic_adb, 'ota_metadata': metadata,
         'boot_policy': boot_policy_manifest}
+    if not legacy:
+        manifest['hwui_renderer'] = 'skiavk'
     (ROOT / 'local/build.json').write_text(json.dumps(manifest, indent=2) + '\n')
-    configure(sdk_path(), instance_name, instance_port)
-    print('Tablet candidate ready. Start-HyperOS4-Pad.command boots only this test AVD.', flush=True)
+    if not args.no_configure:
+        configure(sdk_path(), instance_name, instance_port)
+        print(start_instruction(ROOT), flush=True)
+    print('Tablet candidate ready at ' + str(ROOT), flush=True)
 
 
 if __name__ == '__main__':

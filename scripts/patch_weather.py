@@ -26,6 +26,12 @@ PAD_LIBRARIES = {
                          '8a9d12020e4cf576487927eff94d30fb6bdabfbe8d4309de69711bfa666c90e9'),
     'libmglnative.so': LIBRARIES['libmglnative.so'],
 }
+UPDATED_LIBRARIES = {
+    'libhyper_opengl.so': ('3378edea0bbed262366600fbdeca7a986d2320f8ed1d214d37c83c2221f4dd38',
+                         'f8cc72feffa6cd51db94af893b46a40587e216bfb1a33e75ac5216684a969d48'),
+    'libmglnative.so': LIBRARIES['libmglnative.so'],
+}
+UPDATED_PHONE_APK_SHA256 = '75cbf652c762cb6e98d064b0a2925bf097f8bb987ed098efd485edcbfb03c8a4'
 PAD_APK = '/product/data-app/MIUIWeather/MIUIWeather.apk'
 PAD_NATIVE = '/data/app-lib/MIUIWeather/arm64'
 EMPTY = hashlib.sha256(b'').hexdigest()
@@ -94,8 +100,21 @@ def profile(source):
     raise RuntimeError('Unsupported Weather firmware profile.')
 
 
+def workloads():
+    """Provide the exact APK/native pairs for the universal app catalog."""
+    from os4_pad import profile as pad_profile
+    updated_pad = pad_profile()['pins']['weather_apk']
+    return (
+        ('weather-mgl-d35b0a', APK_SHA256, LIBRARIES,
+         '/product/app/MIUIWeather/MIUIWeather.apk', '/product/app/MIUIWeather/lib/arm64', False),
+        ('weather-mgl-ab3942', PAD_APK_SHA256, PAD_LIBRARIES, PAD_APK, PAD_NATIVE, True),
+        *((f'weather-mgl-3378ed-{apk[:12]}', apk, UPDATED_LIBRARIES, PAD_APK, PAD_NATIVE, True)
+          for apk in (UPDATED_PHONE_APK_SHA256, updated_pad)),
+    )
+
+
 def patch(name, data, libraries=LIBRARIES):
-    if libraries not in (LIBRARIES, PAD_LIBRARIES) or name not in libraries:
+    if libraries not in (LIBRARIES, PAD_LIBRARIES, UPDATED_LIBRARIES) or name not in libraries:
         raise RuntimeError('Unsupported Weather MGL library profile: ' + name)
     before, after = libraries[name]
     actual = hashlib.sha256(data).hexdigest()

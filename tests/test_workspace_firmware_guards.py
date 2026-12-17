@@ -103,6 +103,7 @@ class WorkspaceFirmwareGuardTests(unittest.TestCase):
                     patch.object(common, 'ROOT', root), patch.object(common, 'host_check'), \
                     patch.object(common, 'avd_home', return_value=registry), \
                     patch.object(setup, 'select_build_instance', return_value=('Existing', 5582)), \
+                    patch('build_os4_official.archive_digest', return_value=os4_pad.PROFILE['source_archive_sha256']), \
                     patch.object(common, 'firmware_idle') as idle, \
                     patch.object(pad_builder.zipfile, 'ZipFile') as archive:
                 with self.assertRaisesRegex(RuntimeError, 'belongs to another workspace'):

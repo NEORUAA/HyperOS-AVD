@@ -20,13 +20,8 @@ SHARED_FLUTTER = 'system_ext/lib64/libhyper_os_flutter.so'
 
 
 def validate_pad_source(info):
-    from os4_pad import PROFILE, SOURCE
-    expected = {'source': SOURCE, 'device': PROFILE['device'],
-                'hyperos': PROFILE['hyperos'], 'archive_sha256': PROFILE['source_archive_sha256'],
-                'model_xml_sha256': PROFILE['model_xml_sha256'],
-                'identity_source_sha256': PROFILE['source_sha256'], 'display': PROFILE['display']}
-    if any(info.get(key) != value for key, value in expected.items()):
-        raise RuntimeError('Expected the source-pinned official yingtian image.')
+    from os4_pad import validate_source_receipt
+    validate_source_receipt(info)
 
 
 def shared_boot_edits(raw, vendor, edits, work):
@@ -233,7 +228,7 @@ def prepare_boot_services(source, output):
     print('Prepared isolated r4 release image: ' + str(output), flush=True)
 
 
-def prepare_pad(source, output, info):
+def prepare_pad(source, output, info, compat_cache_roots=()):
     from apply_app_compat import prepare_prebuilt
     from os4_pad import current_refresh_script
     validate_pad_source(info)
@@ -262,7 +257,7 @@ def prepare_pad(source, output, info):
     pack(source / 'images/system.img', output / 'images/system.img', partitions)
     # The authenticated universal archive owns Weather and Camera payloads.
     # A release must remain buildable after disposable producer caches vanish.
-    prepare_prebuilt(output, cache_roots=[output, source])
+    prepare_prebuilt(output, cache_roots=[output, source, *compat_cache_roots])
     template = output / 'config/avd.ini'
     text = template.read_text().replace('disk.dataPartition.size=6G', 'disk.dataPartition.size=32G')
     template.write_text(text)
@@ -272,7 +267,7 @@ def prepare_pad(source, output, info):
     return info
 
 
-def prepare(source, output, variant='os4-official'):
+def prepare(source, output, variant='os4-official', *, compat_cache_roots=()):
     source, output = source.resolve(), output.resolve()
     if source == output or source in output.parents or output in source.parents or output.exists():
         raise RuntimeError('Use a new separate sibling workspace for release preparation.')
@@ -296,7 +291,7 @@ def prepare(source, output, variant='os4-official'):
     work = output / 'work'
     work.mkdir()
     if variant == 'os4-pad':
-        info = prepare_pad(source, output, info)
+        info = prepare_pad(source, output, info, compat_cache_roots)
         info['kernelsu_marker_fix'] = prepare_release_kernelsu(output)
         (output / 'local/build.json').write_text(json.dumps(info, indent=2) + '\n')
         print('Prepared isolated Pad release image: ' + str(output), flush=True)
@@ -360,6 +355,8 @@ if __name__ == '__main__':
                         help='Bake pinned r4 repairs into the accepted r3 phone image')
     parser.add_argument('--boot-policy', action='store_true',
                         help='Stage shared boot/ART repairs without copying or editing userdata')
+    parser.add_argument('--compat-cache-root', type=Path, action='append', default=[],
+                        help='Verified application producer cache for a Pad release')
     args = parser.parse_args()
     if args.boot_policy:
         if args.boot_service_fixes:
@@ -370,4 +367,4 @@ if __name__ == '__main__':
             parser.error('Boot service fixes only support the phone release.')
         prepare_boot_services(args.source, args.output)
     else:
-        prepare(args.source, args.output, args.variant)
+        prepare(args.source, args.output, args.variant, compat_cache_roots=args.compat_cache_root)

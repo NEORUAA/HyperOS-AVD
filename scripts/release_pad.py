@@ -6,24 +6,27 @@ from pathlib import Path
 import zipfile
 
 from common import sha256
-from os4_pad import PROFILE, SOURCE, MODEL_XML, FINDDEVICE_SHA256
+from os4_pad import LEGACY_HYPEROS, SOURCE, model_config, profile, source_receipt
 
 
 def validate_build(info):
-    from patch_pad_hwui import BEFORE, AFTER
+    from patch_pad_hwui import BEFORE, AFTER, preload_receipt
     from patch_flutter import PROFILES
-    from patch_assistant import profile as manifest
+    from patch_assistant import profile as assistant_profile
     from os4_defaults import LOG_SCRIPT, OVERLAY, SCREEN_TIMEOUT
-    engine = '9caf8bd3413b3093ae0855f86369f31ddf45b46c7ddbaa4c2f656e4f67bb5009'
-    expected = {'source': SOURCE, 'device': 'yingtian', 'android_api': 37,
-        'hyperos': PROFILE['hyperos'], 'archive_sha256': PROFILE['source_archive_sha256'],
-        'display': PROFILE['display'], 'model_xml_sha256': PROFILE['model_xml_sha256'],
-        'identity_source_sha256': PROFILE['source_sha256'],
-        'hardware_base_api': 36, 'kernel_page_size': 4096, 'gnss_patch': True,
-        'experimental': True, 'finddevice_provider_disabled': True,
-        'adb_authentication': True, 'hwui': {'before': BEFORE, 'after': AFTER},
-        'flutter_engine': {'before': engine, 'after': PROFILES[engine]['output']},
-        'assistant_render_fix': manifest(SOURCE)}
+
+    selected = profile(info.get('hyperos', ''))
+    if selected['hyperos'] == LEGACY_HYPEROS:
+        engine = '9caf8bd3413b3093ae0855f86369f31ddf45b46c7ddbaa4c2f656e4f67bb5009'
+        hwui = {'before': BEFORE, 'after': AFTER}
+    else:
+        engine = selected['pins']['flutter']
+        hwui = preload_receipt(selected['pins']['hwui'])
+    expected = {**source_receipt(selected), 'android_api': 37, 'hardware_base_api': 36,
+        'kernel_page_size': 4096, 'gnss_patch': True, 'experimental': True,
+        'finddevice_provider_disabled': True, 'adb_authentication': True,
+        'hwui': hwui, 'flutter_engine': {'before': engine, 'after': PROFILES[engine]['output']},
+        'assistant_render_fix': assistant_profile(SOURCE, selected)}
     for key, value in expected.items():
         if info.get(key) != value:
             raise RuntimeError('Unverified Pad release metadata: ' + key)
@@ -38,6 +41,7 @@ def validate_build(info):
     if info.get('boot_policy') is not None:
         from package_release import validate_boot_policy_receipt
         validate_boot_policy_receipt(info['boot_policy'])
+    return selected
 
 
 def verify_partition(packed, raw, name):
@@ -83,17 +87,19 @@ def verify_properties(lines, expected):
 
 
 def verify_image(root, metadata):
+    from app_compat_catalog import verify_prebuilt
+    from app_compat_producers import CAMERA_FACTORY_PASSTHROUGH, recipes
     from build_image import erofs
     from os4_defaults import COMPONENT_XML, LOG_SCRIPT, LOG_TAGS, GRADIENT_BLUR_INIT, REFRESH_INIT
     from os4_pad import current_refresh_script
     from patch_weather import PAD_APK, PAD_APK_SHA256, PAD_LIBRARIES
-    from patch_assistant import profile as manifest
+    from patch_assistant import profile as assistant_profile
     from patch_composer import MANIFEST as COMPOSER
     from patch_audio import MANIFEST as AUDIO
     from patch_camera_scene import PROVIDER, LIBRARY
     import apply_pad_camera_native_fix as camera
     info = metadata['build']
-    validate_build(info)
+    selected = validate_build(info)
     raw, packed, vendor = root / 'work/hyperos-system.img', root / 'images/system.img', root / 'work/vendor.img'
     for name, path in (('system', raw), ('vendor', vendor), ('system_dlkm', root / 'work/base/system_dlkm.img')):
         verify_partition(packed, path, name)
@@ -104,13 +110,14 @@ def verify_image(root, metadata):
         from os4_boot_policy import init_files
         boot_policy_files = verify_boot_policy(info, read, init_files([('', raw), ('vendor', vendor)]))
     prop = read('/system/build.prop').splitlines()
-    verify_properties(prop, {**PROFILE['properties'], 'ro.build.version.sdk': '37',
+    verify_properties(prop, {**selected['properties'], 'ro.build.version.sdk': '37',
                        'ro.adb.secure': '1', 'ro.debuggable': '0',
                        'ro.miui.product.home': 'com.miui.home',
                        'debug.hwui.renderer': 'skiavk',
                        **{'log.tag.' + tag: 'S' for tag in LOG_TAGS}})
+    model = model_config(selected)
     for path in ('/product/etc/device_features/emu64a.xml', '/product/etc/device_features/yingtian.xml'):
-        if read(path) != MODEL_XML:
+        if read(path) != model:
             raise RuntimeError('Original Pad model configuration differs: ' + path)
     if read('/product/etc/permissions/hyperos_avd_components.xml') != COMPONENT_XML:
         raise RuntimeError('OOBE component override differs.')
@@ -121,20 +128,33 @@ def verify_image(root, metadata):
         raise RuntimeError('Pad boot services differ.')
     if read('/product/etc/init/lock_fps.sh') != current_refresh_script():
         raise RuntimeError('Pad refresh-rate script differs.')
-    defaults, assistant = info['avd_defaults'], manifest(SOURCE)
+    defaults, assistant = info['avd_defaults'], assistant_profile(SOURCE, selected)
+    pins = selected['pins']
+    if selected['hyperos'] == LEGACY_HYPEROS:
+        weather_apk, camera_apk, runtime = PAD_APK_SHA256, camera.APK_HASH, camera.RUNTIME_HASH
+    else:
+        weather_apk, camera_apk, runtime = pins['weather_apk'], pins['camera_apk'], pins['android_runtime']
     expected = {
         '/product/overlay/HyperOSAVDSettingsDefaults/SettingsDefaults.apk': defaults['settings_overlay_sha256'],
-        '/product/priv-app/MIUIFindDeviceCN/MIUIFindDeviceCN.apk': FINDDEVICE_SHA256,
+        '/product/priv-app/MIUIFindDeviceCN/MIUIFindDeviceCN.apk': pins['finddevice_apk'],
         '/system/lib64/libhwui.so': info['hwui']['after'],
         '/system_ext/lib64/libhyper_os_flutter.so': info['flutter_engine']['after'],
         assistant['apk']: assistant['apk_sha256'], assistant['native']: assistant['native_sha256'],
-        PAD_APK: PAD_APK_SHA256, camera.APK: camera.APK_HASH,
-        camera.RUNTIME: camera.RUNTIME_HASH,
+        PAD_APK: weather_apk, camera.APK: camera_apk,
+        camera.RUNTIME: runtime,
     }
+    catalog = recipes()
+    if selected['hyperos'] != LEGACY_HYPEROS:
+        if not any(row['feature'] == 'oem-camera' and row['apk_sha256'] == camera_apk
+                   and row['system_libraries'].get(camera.RUNTIME) == runtime for row in catalog):
+            raise RuntimeError('Missing verified Pad Camera product and ImageReader recipe.')
+        expected.update({f'{camera.APP}/{path}': checksum
+                         for path, checksum in CAMERA_FACTORY_PASSTHROUGH[camera_apk].items()})
     for path, checksum in expected.items():
         if hashlib.sha256(read(path)).hexdigest() != checksum:
             raise RuntimeError('Baked Pad file differs: ' + path)
-    verify_apk_libraries(read(PAD_APK), PAD_LIBRARIES)
+    if weather_apk == PAD_APK_SHA256:
+        verify_apk_libraries(read(PAD_APK), PAD_LIBRARIES)
     if info['vendor_fixes']['composer'] != COMPOSER or info['vendor_fixes']['audio'] != AUDIO:
         raise RuntimeError('Pad hardware-fix metadata differs.')
     natives = {COMPOSER['native']: COMPOSER['native_sha256'], AUDIO['native']: AUDIO['native_sha256'],
@@ -144,12 +164,12 @@ def verify_image(root, metadata):
         if hashlib.sha256(erofs(vendor, path.removeprefix('/vendor'))).hexdigest() != checksum:
             raise RuntimeError('Baked Pad vendor file differs: ' + path)
     template = dict(line.split('=', 1) for line in (root / 'config/avd.ini').read_text().splitlines() if '=' in line)
-    for key, value in {'hw.ramSize': '4096', 'hw.lcd.width': '2272', 'hw.lcd.height': '3408',
-                       'hw.lcd.density': '400', 'hw.audioOutput': 'yes',
+    display = selected['display']
+    for key, value in {'hw.ramSize': '4096', 'hw.lcd.width': str(display['height']),
+                       'hw.lcd.height': str(display['width']), 'hw.lcd.density': str(display['density']),
+                       'hw.audioOutput': 'yes',
                        'disk.dataPartition.size': '32G'}.items():
         if template.get(key) != value:
             raise RuntimeError('Pad release hardware profile differs: ' + key)
-    from app_compat_catalog import verify_prebuilt
-    from app_compat_producers import recipes
-    verify_prebuilt(root / 'tools/os4-app-compat', recipes())
+    verify_prebuilt(root / 'tools/os4-app-compat', catalog)
     print(f'Pad preflight passed: three packed partitions, official identity/XML, defaults, {len(expected) + len(natives) + boot_policy_files} signed/native files and prebuilt bridges.', flush=True)

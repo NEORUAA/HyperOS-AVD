@@ -927,8 +927,8 @@ class HistoricalReceiptTests(unittest.TestCase):
         hashes['manifest.json'] = checksum(canonical(manifest))
         hashes['SHA256SUMS'] = checksum(files['SHA256SUMS'])
         self.assertGreater(len(hashes), 70)
-        self.assertEqual(len(manifest['recipes']), 6)
-        self.assertEqual(sum((name.startswith('objects/') for name in hashes)), 11)
+        self.assertEqual(len(manifest['recipes']), 10)
+        self.assertEqual(sum((name.startswith('objects/') for name in hashes)), 14)
         active = {'directory': '/data/adb/modules/' + MODULE_ID, 'properties': files['module.prop'].decode(), 'flags': []}
         record = {'id': MODULE_ID, 'properties': active['properties'], 'hashes': hashes, 'optional_hashes': {'customize.sh': manifest['files_sha256']['customize.sh']}}
         for legacy in migration.records():
@@ -1307,16 +1307,23 @@ class AppCompatRecipeTests(unittest.TestCase):
 
     def test_complete_union_selects_content_and_preserves_defaults(self):
         values = producer.recipes()
-        self.assertEqual(len(values), 6)
+        self.assertEqual(len(values), 10)
         self.assertEqual(values, sorted(values, key=lambda row: row['id']))
-        self.assertEqual(len({row['id'] for row in values}), 6)
+        self.assertEqual(len({row['id'] for row in values}), len(values))
         self.assertEqual({row['feature'] for row in values}, {'weather', 'oem-camera', 'parrot-camera'})
         cameras = [row for row in values if row['feature'] == 'oem-camera']
-        self.assertEqual({row['apk_sha256'] for row in cameras}, {*camera_a.CAMERA_VERSIONS, camera_b.APK_HASH})
+        self.assertEqual({row['apk_sha256'] for row in cameras}, {*camera_a.CAMERA_VERSIONS, camera_b.APK_HASH,
+             *(camera['apk'] for camera in producer.RELOCATED_CAMERAS.values())})
         self.assertEqual({row['apk_libraries'][producer.CAMERA_ENTRY] for row in cameras}, {camera_a.YUV_HASH, camera_b.YUV_BEFORE})
         self.assertEqual(len({json.dumps(row['system_targets'], sort_keys=True) for row in cameras}), 1)
-        self.assertEqual([row['default_enabled'] for row in cameras].count(True), 1)
-        self.assertEqual(next((row for row in cameras if row['default_enabled']))['apk_sha256'], camera_b.APK_HASH)
+        defaults = {row['apk_sha256'] for row in cameras if row['default_enabled']}
+        self.assertEqual(defaults, {camera_b.APK_HASH, camera_b.RELOCATED_APK_HASH})
+        relocated = next(row for row in cameras if row['apk_sha256'] == camera_b.RELOCATED_APK_HASH)
+        self.assertEqual(relocated['system_libraries'][camera_b.RUNTIME], camera_b.RELOCATED_RUNTIME_HASH)
+        self.assertEqual(relocated['libraries'][0]['after'], camera_b.RELOCATED_YUV_HASH)
+        phone = next(row for row in cameras if row['id'] == 'camera-imagereader-eb7c9c')
+        self.assertFalse(phone['default_enabled'])
+        self.assertEqual(phone['apk_libraries'][producer.CAMERA_ENTRY], camera_a.YUV_HASH)
         for row in values:
             self.assertFalse({'source', 'device', 'firmware', 'incremental', 'avd', 'version'} & set(row))
             if row['feature'] == 'weather':
@@ -1360,7 +1367,8 @@ class AppCompatRecipeTests(unittest.TestCase):
     def test_factory_passthrough_is_content_pinned_and_does_not_add_payloads(self):
         values = producer.recipes()
         cameras = [row for row in values if row['feature'] == 'oem-camera']
-        self.assertEqual(set(producer.CAMERA_FACTORY_PASSTHROUGH), {*camera_a.CAMERA_VERSIONS, camera_b.APK_HASH})
+        self.assertEqual(set(producer.CAMERA_FACTORY_PASSTHROUGH), {*camera_a.CAMERA_VERSIONS, camera_b.APK_HASH,
+             *(camera['apk'] for camera in producer.RELOCATED_CAMERAS.values())})
         expected_paths = {'oat/arm64/MiuiCamera.odex', 'oat/arm64/MiuiCamera.vdex'}
         for row in cameras:
             self.assertTrue(row['factory_overlay'])
@@ -1370,7 +1378,7 @@ class AppCompatRecipeTests(unittest.TestCase):
                 self.assertRegex(checksum, '^[0-9a-f]{64}$')
         self.assertTrue(all(('factory_passthrough' not in row for row in values if row['feature'] != 'oem-camera')))
         outputs = {target['after'] for row in values for target in [*row['libraries'], *row['system_targets']]}
-        self.assertEqual(len(outputs), 11)
+        self.assertEqual(len(outputs), 14)
         self.assertFalse(outputs & {value for row in cameras for value in row['factory_passthrough'].values()})
         cameras[0]['factory_passthrough']['oat/arm64/MiuiCamera.odex'] = '0' * 64
         self.assertNotEqual(producer.recipes()[0]['factory_passthrough']['oat/arm64/MiuiCamera.odex'], '0' * 64)
@@ -1440,7 +1448,7 @@ class AppCompatCollectorTests(unittest.TestCase):
         self.base = Path(self.temporary.name)
         self.a, self.b = (self.base / 'renamed-a', self.base / 'unrelated-z')
         self.stack = ExitStack()
-        self.data = {digest(data): data for data in (b'provider', b'hwl', b'jni-a', b'jni-b', b'allocator', b'bridge', b'egl', b'gles', b'weather-a-patched', b'weather-b-patched')}
+        self.data = {digest(data): data for data in (b'provider', b'hwl', b'jni-a', b'jni-b', b'allocator', b'bridge', b'egl', b'gles', b'weather-a-patched', b'weather-b-patched', b'weather-new-patched')}
         self.a_payloads = {name: digest(data) for name, data in (('provider', b'provider'), ('hwl.so', b'hwl'), ('yuv.so', b'jni-a'))}
         self.b_payloads = {**self.a_payloads, 'yuv.so': digest(b'jni-b')}
         for root, name, payloads in ((self.a, 'xiaomi-camera', self.a_payloads), (self.b, 'pad-camera-native', self.b_payloads)):
@@ -1464,6 +1472,11 @@ class AppCompatCollectorTests(unittest.TestCase):
             folder = root / 'work/flutter-render-fix'
             folder.mkdir(parents=True)
             (folder / 'com.miui.weather2-current.apk').write_bytes(data)
+        updated = signed_fixture('weather-new')
+        (self.a / 'work/flutter-render-fix' / f'com.miui.weather2-{digest(updated)}.apk').write_bytes(updated)
+        updated_libraries = {'libmgl.so': (digest(b'weather-new'), digest(b'weather-new-patched'))}
+        self.stack.enter_context(patch.object(producer.weather, 'UPDATED_PHONE_APK_SHA256', digest(updated)))
+        self.stack.enter_context(patch.object(producer.weather, 'UPDATED_LIBRARIES', updated_libraries))
         for module, name, value in ((producer, '_source_pins', lambda: None), (camera_a, 'PAYLOADS', self.a_payloads), (camera_b, 'PAYLOADS', self.b_payloads), (camera_a, 'verify_universal_prebuilt', lambda folder: {}), (camera_b, 'verify_universal_prebuilt', lambda folder: {}), (producer.parrot, 'prebuilt_receipt', lambda: {}), (producer.parrot, 'BRIDGE_SHA256', digest(b'allocator')), (producer.weather, 'BRIDGE_SHA256', digest(b'bridge')), (producer.weather, 'ANGLE', {'libEGL_angle.so': digest(b'egl'), 'libGLESv2_angle.so': digest(b'gles')}), (producer.weather, 'APK_SHA256', digest(self.apks[0])), (producer.weather, 'PAD_APK_SHA256', digest(self.apks[1])), (producer.weather, 'LIBRARIES', {'libmgl.so': (digest(b'weather-a'), digest(b'weather-a-patched'))}), (producer.weather, 'PAD_LIBRARIES', {'libmgl.so': (digest(b'weather-b'), digest(b'weather-b-patched'))}), (producer.weather, 'patch', lambda name, data, libraries: data + b'-patched'), (producer, 'recipes', lambda: [{'libraries': [{'after': key} for key in self.data], 'system_targets': []}])):
             self.stack.enter_context(patch.object(module, name, value))
         self.run = self.stack.enter_context(patch.object(producer.subprocess, 'run', side_effect=AssertionError('Unexpected external tool')))
@@ -1482,6 +1495,21 @@ class AppCompatCollectorTests(unittest.TestCase):
         self.assertEqual(list(first), list(second))
         self.assertEqual({key: path.read_bytes() for key, path in first.items()}, self.data)
         self.assertEqual({key: path.read_bytes() for key, path in second.items()}, self.data)
+        self.run.assert_not_called()
+
+    def test_reuses_only_current_objects_from_verified_release_history(self):
+        previous = self.base / 'previous/tools/os4-app-compat'
+        previous.mkdir(parents=True)
+        prior = {checksum: data for checksum, data in self.data.items() if data != b'weather-new-patched'}
+        prior[digest(b'obsolete')] = b'obsolete'
+        manifest = {'files_sha256': {'objects/' + checksum + '.so': checksum for checksum in prior}}
+        with zipfile.ZipFile(previous / 'app-compat.zip', 'w') as archive:
+            for name, checksum in manifest['files_sha256'].items():
+                archive.writestr(name, prior[checksum])
+        with patch('app_compat_catalog.verify_previous_prebuilt', return_value=manifest) as verify:
+            outputs = self.collect([self.a, previous.parent.parent])
+        verify.assert_called_once_with(previous.resolve())
+        self.assertEqual({key: path.read_bytes() for key, path in outputs.items()}, self.data)
         self.run.assert_not_called()
 
     def test_corrupt_present_asset_fails_closed_without_fallback(self):

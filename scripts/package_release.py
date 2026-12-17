@@ -53,6 +53,7 @@ IMAGE_FILES = ('NOTICE.txt', 'VerifiedBootParams.textproto', 'advancedFeatures.i
                'build.prop', 'encryptionkey.img', 'kernel-ranchu', 'kernel_cmdline.txt',
                'ramdisk.img', 'source.properties', 'system.img', 'vendor.img')
 KSU_FILES = ('ksud-aarch64-linux-android', 'KernelSU_v3.3.0_32601-release.apk')
+OS4_ENCRYPTION_TEMPLATE_SHA256 = '522bd0b6a2c92e37de465059bb9487bb9597a9aae032b469a8ebe0b38146d8c3'
 BUILD_KEYS = ('hyperos', 'source', 'android_api', 'archive_sha256', 'kernel_page_size',
               'hardware_base_api', 'kernel_kmi', 'surfaceflinger_backend', 'hwui_renderer', 'gnss_patch',
               'mi_ext_overlays', 'mi_ext_software_identity', 'flutter_render_fix',
@@ -90,16 +91,16 @@ def verify_lockscreen_video(profile, build, read):
     if profile.get('hyperos') in ('4.0.17.0.XFRCNXM', '4.0.6.0.XOCCNXM'):
         return 0
     from phone_profile import modern_runtime
+    from patch_lockscreen_video import manifest_for_apk
     try:
         modern_runtime(profile)
+        manifest = manifest_for_apk(profile.get('pins', {}).get('aod_apk'))
     except RuntimeError as error:
         raise RuntimeError('Missing verified phone lockscreen video metadata or source pin.') from error
-    from patch_lockscreen_video import MANIFEST
-    if (build.get('lockscreen_video_fix') != MANIFEST
-            or profile.get('pins', {}).get('aod_apk') != MANIFEST['apk_sha256']):
+    if build.get('lockscreen_video_fix') != manifest:
         raise RuntimeError('Missing verified phone lockscreen video metadata or source pin.')
-    for path, checksum in ((MANIFEST['apk'], MANIFEST['apk_sha256']),
-                           (MANIFEST['native'], MANIFEST['native_sha256'])):
+    for path, checksum in ((manifest['apk'], manifest['apk_sha256']),
+                           (manifest['native'], manifest['native_sha256'])):
         if hashlib.sha256(read(path)).hexdigest() != checksum:
             raise RuntimeError('Baked lockscreen video checksum mismatch: ' + path)
     return 2
@@ -128,6 +129,10 @@ def verify_rear_display(profile, build, read, read_vendor, template):
     if (not isinstance(marker, dict) or not isinstance(marker.get('overlay_sha256'), str)
             or not re.fullmatch('[0-9a-f]{64}', marker['overlay_sha256'])):
         raise RuntimeError('Missing verified rear-display resource metadata.')
+    try:
+        source_hashes = rear.source_pins(marker.get('source_sha256'))
+    except RuntimeError as error:
+        raise RuntimeError('Unexpected rear-display resource metadata.') from error
     displays = []
     for original, physical, geometry in zip(rear.SOURCE_IDS, rear.PHYSICAL_IDS,
                                             ((1120, 2436, 480), (912, 596, 450))):
@@ -135,10 +140,10 @@ def verify_rear_display(profile, build, read, read_vendor, template):
         displays.append({'source_physical_id': original, 'physical_id': physical,
                          'unique_id': 'local:' + str(physical),
                          'config': f'/product/etc/displayconfig/display_id_{physical}.xml',
-                         'config_sha256': rear.SOURCE_SHA256[source],
+                         'config_sha256': source_hashes[source],
                          'width': geometry[0], 'height': geometry[1], 'density': geometry[2]})
     expected = {'schema': 1, 'hyperos': profile['hyperos'], 'archive_sha256': profile['archive_sha256'],
-                'source_sha256': dict(rear.SOURCE_SHA256), 'mapping_sha256': rear.MAPPING_SHA256,
+                'source_sha256': source_hashes, 'mapping_sha256': rear.MAPPING_SHA256,
                 'overlay': rear.OVERLAY, 'overlay_path': '/' + rear.OVERLAY_PATH,
                 'overlay_sha256': marker['overlay_sha256'], 'overlay_priority': rear.PRIORITY,
                 'source_overlay_priority': 1000, 'requires_runtime_resource_verification': True,
@@ -174,8 +179,9 @@ def verify_rear_display(profile, build, read, read_vendor, template):
         raise RuntimeError('Baked rear-display resource metadata differs from the release.')
     if hashlib.sha256(read('/' + rear.OVERLAY_PATH)).hexdigest() != marker['overlay_sha256']:
         raise RuntimeError('Baked rear-display overlay checksum mismatch.')
-    sources = {path: read('/' + path) for path in rear.SOURCE_SHA256}
-    rear.validate_sources(sources)
+    sources = {path: read('/' + path) for path in source_hashes}
+    if rear.validate_sources(sources) != source_hashes:
+        raise RuntimeError('Baked rear-display sources differ from the release.')
     for display in displays:
         data = read(display['config'])
         if hashlib.sha256(data).hexdigest() != display['config_sha256']:
@@ -213,10 +219,11 @@ def verify_boot_services(build, read):
         return 0
     from patch_boot_services import validate_image_receipt, PROBE_SHA256, BOOT_INIT, BOOT_SEPOLICY
     from phone_profile import modern_runtime, profile_from_build
-    if not modern_runtime(profile_from_build(build)):
+    selected = profile_from_build(build)
+    if not modern_runtime(selected):
         raise RuntimeError('Unexpected boot service fix metadata.')
     try:
-        recipe = validate_image_receipt(marker)
+        recipe = validate_image_receipt(marker, source_sha256=selected['pins']['services'])
     except RuntimeError as error:
         raise RuntimeError('Unexpected boot service fix metadata.') from error
     from image_kernel_services import PATH, accepted_hashes
@@ -457,10 +464,20 @@ def verify_os4_image(root, metadata):
         '/system_ext/lib64/libhyper_os_flutter.so': PROFILES[selected['pins']['flutter']]['output'],
         **{'/system/lib64/' + name: checksum for name, checksum in ANGLE.items()},
     }
+    from app_compat_producers import CAMERA_APK, CAMERA_FACTORY_PASSTHROUGH, RELOCATED_CAMERAS
+    camera_runtime = selected['pins']['android_runtime']
+    if camera_runtime in RELOCATED_CAMERAS:
+        camera = RELOCATED_CAMERAS[camera_runtime]
+        if camera['apk'] != selected['pins']['camera_apk']:
+            raise RuntimeError('Missing verified Camera factory APK and ImageReader recipe.')
+        expected[CAMERA_APK] = camera['apk']
+        expected['/system/lib64/libandroid_runtime.so'] = camera_runtime
+        expected.update({str(Path(CAMERA_APK).parent / path): checksum
+                         for path, checksum in CAMERA_FACTORY_PASSTHROUGH[camera['apk']].items()})
     if modern_runtime(selected):
-        from apply_navigation_fix import AOT_BEFORE, AOT_AFTER, WATCHDOG_BEFORE, WATCHDOG_AFTER
-        from patch_pad_hwui import NATIVE, PHONE_BEFORE, PHONE_AFTER, PHONE_PROFILE
-        hwui = {'before': PHONE_BEFORE, 'after': PHONE_AFTER, 'profile': PHONE_PROFILE}
+        from apply_navigation_fix import factory_receipt
+        from patch_pad_hwui import NATIVE, preload_receipt
+        hwui = preload_receipt(selected['pins']['hwui'])
         if (metadata['build'].get('hwui') != hwui
                 or metadata['build'].get('hwui_renderer') != 'skiavk'
                 or prop.splitlines().count(b'debug.hwui.renderer=skiavk') != 1
@@ -470,10 +487,8 @@ def verify_os4_image(root, metadata):
         vendor_props = subprocess.check_output([dump, '--cat', '--path=/build.prop', str(vendor)])
         if vendor_props.splitlines().count(b'ro.zygote.disable_gl_preload=0') != 1:
             raise RuntimeError('Phone Vulkan requires the OEM CPU shader preload gate.')
-        expected[NATIVE] = PHONE_AFTER
-        launcher = {'revision': 1, 'apk_sha256': selected['pins']['home_apk'], 'libraries': {
-            'libapp.so': {'before': AOT_BEFORE, 'after': AOT_AFTER},
-            'libapp_launcher.so': {'before': WATCHDOG_BEFORE, 'after': WATCHDOG_AFTER}}}
+        expected[NATIVE] = hwui['after']
+        launcher = factory_receipt(selected['pins']['home_apk'])
         if metadata['build'].get('factory_launcher_deadlines') != launcher:
             raise RuntimeError('Missing verified factory launcher deadline metadata.')
         expected['/product/priv-app/MiuiHome/MiuiHome.apk'] = launcher['apk_sha256']
@@ -574,6 +589,8 @@ def default_release_version(variant, metadata):
     if variant == 'os4-official':
         from phone_profile import profile
         selected = profile(metadata['hyperos'])
+        if selected['hyperos'] == '4.0.100.1.XFRCNXM':
+            return 'v0.2.6-a17-hyperos4-hongkong-r7.0'
         if selected['hyperos'] == '4.0.24.0.XFRCNXM':
             return 'v0.2.5-a17-hyperos4-hongkong-r6.2'
         if metadata.get('build', {}).get('boot_service_fix') is not None:
@@ -581,7 +598,16 @@ def default_release_version(variant, metadata):
         if metadata['hyperos'] == '4.0.18.0.XFRCNXM':
             return 'v0.2.2-a17-hyperos4-hongkong-r3'
         return 'v0.2.1-a17-hyperos4-hongkong-r2'
-    return {'os3': 'v0.1.0', 'os4-pad': 'pad-v0.1.2-a17-hyperos4-yingtian-r3.2'}[variant]
+    if variant == 'os4-pad':
+        from os4_pad import CURRENT_HYPEROS, LEGACY_HYPEROS
+        versions = {LEGACY_HYPEROS: 'pad-v0.1.2-a17-hyperos4-yingtian-r3.2',
+                    CURRENT_HYPEROS: 'pad-v0.1.3-a17-hyperos4-yingtian-r4.0'}
+        if metadata['hyperos'] in versions:
+            return versions[metadata['hyperos']]
+        raise RuntimeError('Unsupported official yingtian release version.')
+    if variant == 'os3':
+        return 'v0.1.0'
+    raise RuntimeError('Unknown release variant.')
 
 
 def runtime_files():
@@ -799,6 +825,9 @@ def main():
     version = args.version or default_release_version(args.variant, metadata)
     if args.delta_only:
         delta_sources(version, args.delta_from)
+    if (args.variant in RUNTIME_PAYLOADS
+            and sha256(root / 'images/encryptionkey.img') != OS4_ENCRYPTION_TEMPLATE_SHA256):
+        raise RuntimeError('The OS4 encryption template differs from published upgrades.')
     if args.variant == 'os4-official':
         verify_os4_image(root, metadata)
     elif args.variant == 'os4-pad':

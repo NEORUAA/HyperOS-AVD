@@ -37,6 +37,7 @@ SOURCE_SHA256 = {
     'system/framework/framework-res.apk':
         '1a7eccd729b69ea85189dfffd6469d635173a01d11b6144ad51b74adcb4093b7',
 }
+UPDATED_FRAMEWORK_SHA256 = 'f086489b9c0434e56c2a47c2f2cb13c54c37f3459cbced8eacde380b08fbaa31'
 RESOURCE_XML = '''<resources>
     <string-array name="config_displayUniqueIdArray" translatable="false">
         <item>local:4619827259835644672</item>
@@ -128,6 +129,10 @@ def runtime_marker(build):
             or not isinstance(archive, str) or not re.fullmatch('[0-9a-f]{64}', archive)
             or not isinstance(overlay, str) or not re.fullmatch('[0-9a-f]{64}', overlay)):
         raise RuntimeError('Invalid rear-display provenance or resource hash.')
+    try:
+        verified_sources = source_pins(marker.get('source_sha256'))
+    except RuntimeError as error:
+        raise RuntimeError('Unverified physical rear-display build metadata.') from error
     displays = []
     for original, physical, geometry in zip(SOURCE_IDS, PHYSICAL_IDS,
                                             ((1120, 2436, 480), (912, 596, 450))):
@@ -135,10 +140,10 @@ def runtime_marker(build):
         displays.append({'source_physical_id': original, 'physical_id': physical,
                          'unique_id': 'local:' + str(physical),
                          'config': f'/product/etc/displayconfig/display_id_{physical}.xml',
-                         'config_sha256': SOURCE_SHA256[source],
+                         'config_sha256': verified_sources[source],
                          'width': geometry[0], 'height': geometry[1], 'density': geometry[2]})
     expected = {'schema': 1, 'hyperos': version, 'archive_sha256': archive,
-                'source_sha256': dict(SOURCE_SHA256), 'mapping_sha256': MAPPING_SHA256,
+                'source_sha256': verified_sources, 'mapping_sha256': MAPPING_SHA256,
                 'overlay': OVERLAY, 'overlay_path': '/' + OVERLAY_PATH,
                 'overlay_sha256': overlay, 'overlay_priority': PRIORITY,
                 'source_overlay_priority': 1000, 'requires_runtime_resource_verification': True,
@@ -152,13 +157,19 @@ def runtime_marker(build):
     return expected
 
 
+def source_pins(hashes):
+    """Authenticate the complete original resource set by content."""
+    updated = {**SOURCE_SHA256, 'system/framework/framework-res.apk': UPDATED_FRAMEWORK_SHA256}
+    if hashes not in (SOURCE_SHA256, updated):
+        raise RuntimeError('Unexpected original rear-display source hashes.')
+    return dict(hashes)
+
+
 def validate_sources(sources):
     """Check all original bytes before creating an overlay or any image edit."""
     if set(sources) != set(SOURCE_SHA256):
         raise RuntimeError('Incomplete rear-display source files.')
-    for path, expected in SOURCE_SHA256.items():
-        if hashlib.sha256(sources[path]).hexdigest() != expected:
-            raise RuntimeError('Unexpected original rear-display source: ' + path)
+    hashes = source_pins({path: hashlib.sha256(body).hexdigest() for path, body in sources.items()})
     for identifier, geometry in zip(SOURCE_IDS, ((1120, 2436, 480), (912, 596, 450))):
         path = f'product/etc/displayconfig/display_id_{identifier}.xml'
         root = ET.fromstring(sources[path])
@@ -167,6 +178,7 @@ def validate_sources(sources):
                 tuple(int(entries[0].findtext(key, '0')) for key in
                       ('width', 'height', 'density')) != geometry):
             raise RuntimeError('Unexpected original display density mapping: ' + path)
+    return hashes
 
 
 def _resource_block(dump, kind, name):
@@ -281,7 +293,7 @@ def image_replacements(profile, partitions, sdk, folder):
         part, relative = path.split('/', 1)
         source_path = '/system/' + relative if part == 'system' else '/' + relative
         sources[path] = erofs(partitions / (part + '.img'), source_path)
-    validate_sources(sources)
+    hashes = validate_sources(sources)
     overlay = build_overlay(sdk, folder, sources)
     displays = []
     edits = {OVERLAY_PATH: (overlay, 0o644, LABEL)}
@@ -292,11 +304,11 @@ def image_replacements(profile, partitions, sdk, folder):
         edits[destination] = (sources[source], 0o644, LABEL)
         displays.append({'source_physical_id': original, 'physical_id': physical,
                          'unique_id': 'local:' + str(physical),
-                         'config': '/' + destination, 'config_sha256': SOURCE_SHA256[source],
+                         'config': '/' + destination, 'config_sha256': hashes[source],
                          'width': geometry[0], 'height': geometry[1], 'density': geometry[2]})
     marker = {'schema': 1, 'hyperos': profile['hyperos'],
               'archive_sha256': profile['archive_sha256'],
-              'source_sha256': dict(SOURCE_SHA256), 'mapping_sha256': MAPPING_SHA256,
+              'source_sha256': hashes, 'mapping_sha256': MAPPING_SHA256,
               'overlay': OVERLAY, 'overlay_path': '/' + OVERLAY_PATH,
               'overlay_sha256': hashlib.sha256(overlay).hexdigest(),
               'overlay_priority': PRIORITY, 'source_overlay_priority': 1000,

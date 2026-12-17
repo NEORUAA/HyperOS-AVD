@@ -105,8 +105,12 @@ def firmware_context(build):
         return {'source': source, 'incremental': selected['incremental'],
                 'shared_input_sha256': selected['pins']['flutter']}
     if source == PAD_SOURCE:
-        from os4_pad import PROFILE
+        from os4_pad import PROFILE, profile_from_build
         from patch_flutter import PROFILES
+        if build.get('hyperos') not in (None, PROFILE['hyperos']):
+            selected = profile_from_build(build)
+            return {'source': source, 'incremental': selected['hyperos'],
+                    'shared_input_sha256': selected['pins']['flutter']}
         matches = [checksum for checksum, entry in PROFILES.items()
                    if entry['name'] == 'tablet-yingtian']
         if len(matches) != 1:

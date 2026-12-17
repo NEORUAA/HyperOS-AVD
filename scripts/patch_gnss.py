@@ -16,11 +16,23 @@ SOURCE_SHA256 = '49d5d9175d398656c4db3854f72e040ffcccbbd08371dc3bf6e9a3afcb1d96a
 OS4_SHA256 = 'e60bfa83c50060666c9c157c558f4a88449b3697c45a2895a1069b9d59e32df0'
 OS4_18_SHA256 = '9e823fe6df680c05bed72b20b45783aaf0be6aa15e70d69880f1849107954c09'
 PAD_SHA256 = '8aa1303fd24261d1a36592b39bf07f42ff6725660f4078f1d3783578836f5ede'
+OS4_100_PHONE_SHA256 = '31d91cd15f30af5701798aa6f0f8ae3e4420a4896c9e545e4a5cd58fbd2e9dba'
+OS4_100_PAD_SHA256 = '88a300c0d99ee237a8174f798ee232a1489d564f6d4011c41e063dce11d5348d'
 REPRODUCIBLE_RECIPES = {
     OS4_18_SHA256: {
         'after': 'babf026115b889d21189dd8dcaa69cfec3f21098ec077345abdacbf3be7e8e5b',
         'dex_before': 'fe17d1cb4a980591b4fba14016e94adbebfafe531beb778f30478d39ecec3d48',
         'dex_after': '1c0425cbda18cc9051e12032df9a5ff9c9a6967f0d0bc84832e4341f539552d7',
+    },
+    OS4_100_PHONE_SHA256: {
+        'after': '5a8fa25cf097ed8e0758b0d773944bdb054ff768b68f7e81dcdd0049e7e66b7e',
+        'dex_before': '3b8f877e127c5fdd5b046d01dbc2181b4076223c4c20a0eb60d587a2e5d5d580',
+        'dex_after': '10f6c39910d5705810176f98c8aa3fc8b28d485ff310a50fdc06415ae80e028e',
+    },
+    OS4_100_PAD_SHA256: {
+        'after': 'bc8fdd2d13436ac0c8ec3ed189836f1786076f58485b0bd733489de743ff2043',
+        'dex_before': '94aa19892d0f4771ddd9fe4a38c1f298806e658ab5b90eb556bcaa9b8c241167',
+        'dex_after': '012edcae433e73768e0ade9a38977f882b07692c394540ab55546ff1faab9196',
     },
 }
 ARTIFACTS = {'baksmali': ('org/smali/baksmali/2.5.2/baksmali-2.5.2.jar',
@@ -64,7 +76,8 @@ def java():
 def patch(source, destination):
     source, destination = Path(source), Path(destination)
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
-    if digest not in (SOURCE_SHA256, OS4_SHA256, OS4_18_SHA256, PAD_SHA256):
+    recipe = REPRODUCIBLE_RECIPES.get(digest)
+    if digest not in (SOURCE_SHA256, OS4_SHA256, PAD_SHA256) and recipe is None:
         raise RuntimeError('Unsupported services.jar; use a verified fuxi, hongkong or yingtian image.')
     cache = ROOT / 'tools/smali'
     cache.mkdir(parents=True, exist_ok=True)
@@ -82,7 +95,6 @@ def patch(source, destination):
         if archive.namelist().count('classes2.dex') != 1:
             raise RuntimeError('Missing or duplicate GNSS dex.')
         (work / 'input.dex').write_bytes(archive.read('classes2.dex'))
-    recipe = REPRODUCIBLE_RECIPES.get(digest)
     if recipe and hashlib.sha256((work / 'input.dex').read_bytes()).hexdigest() != recipe['dex_before']:
         raise RuntimeError('Unexpected reproducible GNSS dex input.')
     command = [java(), '-cp', str(cache / '*')]
@@ -94,7 +106,7 @@ def patch(source, destination):
     callbacks = {'reportStatus(I)V': 2,
                  'reportSvStatus(I[I[F[F[F[F[F)V': 8,
                  'reportLocation(ZLandroid/location/Location;)V': 3}
-    if digest in (OS4_SHA256, OS4_18_SHA256, PAD_SHA256):
+    if digest != SOURCE_SHA256:
         del callbacks['reportSvStatus(I[I[F[F[F[F[F)V']
         callbacks['reportSvStatus(I[I[I[I[F[F[F[F[F[Ljava/lang/String;[J[D)V'] = 13
     original = 'invoke-static {v0}, Landroid/os/Binder;->withCleanCallingIdentity(Lcom/android/internal/util/FunctionalUtils$ThrowingRunnable;)V'

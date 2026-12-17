@@ -67,7 +67,6 @@ class NativePatchCatalogTests(unittest.TestCase):
         self.assertEqual(data, native.dump_catalog())
         self.assertEqual(json.loads(data), self.value)
         self.assertEqual(native.validate_catalog(self.value), self.value)
-        self.assertEqual(len(self.value['profiles']), 34)
         self.assertEqual(len(self.value['targets']), 24)
         self.assertEqual(set(row['feature'] for row in self.value['profiles']), native.FEATURES)
         self.assertEqual([row['id'] for row in self.value['profiles']],
@@ -97,14 +96,15 @@ class NativePatchCatalogTests(unittest.TestCase):
             self.assertEqual(rows[before]['after'], source['after'])
             self.assertEqual(rows[before]['sites'], [[source['site'], source['original'].hex(),
                                                     hwui.REPLACEMENT.hex()]])
-        for before, after, sites in ((assistant.BEFORE, assistant.AFTER, assistant.SITES),
-                                     (composer.BEFORE, composer.AFTER, composer.SITES),
-                                     (privacy.BEFORE, privacy.AFTER, privacy.SITES),
-                                     (rear.BEFORE, rear.AFTER, rear.SITES),
-                                     (lockscreen.BEFORE, lockscreen.AFTER, lockscreen.SITES),
-                                     (navigation.AOT_BEFORE, navigation.AOT_AFTER, navigation.AOT_SITES),
-                                     (navigation.WATCHDOG_BEFORE, navigation.WATCHDOG_AFTER,
-                                      navigation.WATCHDOG_SITES)):
+        producers = [(assistant.BEFORE, assistant.AFTER, assistant.SITES),
+                     (composer.BEFORE, composer.AFTER, composer.SITES),
+                     (privacy.BEFORE, privacy.AFTER, privacy.SITES),
+                     (rear.BEFORE, rear.AFTER, rear.SITES)]
+        producers.extend((marker['native_before'], marker['native_sha256'], sites)
+                         for marker, _, sites in lockscreen.RECIPES.values())
+        producers.extend(recipe for recipes in navigation.FACTORY_DEADLINES.values()
+                         for recipe in recipes.values())
+        for before, after, sites in producers:
             self.assertEqual(rows[before]['after'], after)
             self.assertEqual(rows[before]['sites'], [[offset, left.hex(), right.hex()]
                                                     for offset, left, right in sorted(sites)])

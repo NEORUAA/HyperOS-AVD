@@ -159,16 +159,20 @@ class BufferQueuePerfPatchTests(unittest.TestCase):
         self.assertTrue(perf.audit(output)[2])
 
     def test_actual_checked_return_restores_every_callee_saved_register_and_stack(self):
-        output = perf.patch_bytes(self.artifact())
-        initial, result, original_sp, result_sp, visited = execute_hint(output, 0x153f80)
-        self.assertEqual(visited, list(range(0x153f80, 0x153fb4, 4)) + list(range(0x15409c, 0x1540c4, 4)))
+        source = self.artifact()
+        _, recipe, _ = perf.audit(source)
+        address, target = recipe['address'], recipe['target']
+        output = perf.patch_bytes(source)
+        initial, result, original_sp, result_sp, visited = execute_hint(output, address)
+        self.assertEqual(visited, list(range(address, recipe['site'] + 4, 4)) +
+                         list(range(target, target + len(bytes.fromhex(recipe['epilogue'])), 4)))
         self.assertEqual(original_sp, result_sp)
         for register in range(19, 31):
             self.assertEqual(result[register], initial[register], 'x%d not restored' % register)
         # The original canary failure remains reachable. It is not bypassed by
         # a synthetic immediate RET that would leave a live frame or mask damage.
         with self.assertRaisesRegex(AssertionError, 'Unexpected call'):
-            execute_hint(output, 0x153f80, corrupt_canary=True)
+            execute_hint(output, address, corrupt_canary=True)
 
     def test_queue_throttle_render_metadata_and_driver_diagnostics_are_unchanged(self):
         source = self.artifact()
@@ -195,10 +199,13 @@ class BufferQueuePerfPatchTests(unittest.TestCase):
     def test_offline_receipt_uses_one_canonical_hardware_capability(self):
         self.assertIs(perf.ABSENT_NODES, patch_xqos.ABSENT_NODES)
         self.assertEqual(perf.REQUIRES, patch_xqos.REQUIRES)
-        receipt, = perf.catalog_recipes()
-        self.assertEqual(receipt['path'], '/system/lib64/libgui.so')
-        self.assertEqual(receipt['absent_nodes'], list(patch_xqos.ABSENT_NODES))
+        receipts = perf.catalog_recipes()
+        for receipt in receipts:
+            self.assertEqual(receipt['path'], '/system/lib64/libgui.so')
+            self.assertEqual(receipt['absent_nodes'], list(patch_xqos.ABSENT_NODES))
         source = self.artifact()
+        receipt = perf.receipt(source)
+        self.assertIn(receipt, receipts)
         result = bytearray(source)
         for site in receipt['sites']:
             self.assertEqual(result[site['offset']:site['offset'] + 4], bytes.fromhex(site['before']))
@@ -391,15 +398,18 @@ class DisplayBrightnessBehaviorTests(unittest.TestCase):
                     else:
                         self.assertFalse(any(call[0] in (0x638e, 0x638f, 0x6390) for call in after))
 
-    def test_recipe_is_one_canonical_unsigned_edge_with_a_real_capability_requirement(self):
+    def test_recipes_use_canonical_unsigned_edges_with_a_real_capability_requirement(self):
         receipt = brightness.recipe_receipt()
         self.assertEqual(brightness.BEFORE, policy.AFTER)
         self.assertEqual(brightness.SIZE, policy.SIZE)
-        self.assertEqual(receipt['requires'], 'ranchu-without-display-brightness')
-        self.assertEqual(receipt['format'], 'framework-jar')
-        self.assertEqual(receipt['methods'], [row[0] for row in brightness.METHODS])
-        self.assertEqual(brightness.catalog_recipes(), (receipt,))
-        self.assertEqual(len(receipt['sites']), 5)
+        edges = {row['before']: row for row in brightness.catalog_recipes()}
+        for rear in policy.catalog_recipes():
+            edge = edges[rear['after']]
+            self.assertEqual(edge['size'], rear['size'])
+            self.assertEqual(edge['requires'], 'ranchu-without-display-brightness')
+            self.assertEqual(edge['format'], 'framework-jar')
+            self.assertEqual(edge['methods'], [row[0] for row in brightness.METHODS])
+            self.assertEqual(len(edge['sites']), 5)
         receipt['sites'].clear()
         self.assertEqual(len(brightness.recipe_receipt()['sites']), 5)
         with self.assertRaises(RuntimeError):

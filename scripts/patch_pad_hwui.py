@@ -27,7 +27,21 @@ PROFILES = {
                    'size': 17458360, 'symbol_address': 0x9ecc68, 'symbol_size': 0x50,
                    'site': 0x9ecc78, 'target': 0x9ecc9c,
                    'original': bytes.fromhex('49a6ff97')},
+    '7416b14fdf658e79e4199a76fba0c980881371173ccdadb8fb63813abdf5059d': {
+        'name': 'hongkong-4.0.100.1',
+        'after': 'bd35e55ac199b90b8b37709ac35d12d8768441be59b401077425f859d0325bc3',
+        'size': 17460760, 'symbol_address': 0x9edfd8, 'symbol_size': 0x50,
+        'site': 0x9edfe8, 'target': 0x9ee00c, 'original': bytes.fromhex('1ca6ff97'),
+    },
+    '65294cd26ef7522d55d1c749f7d3098b270d59221763f8c5b80b7c571e36fac7': {
+        'name': 'yingtian-4.0.100.1',
+        'after': 'db0a3b489feb5b127f990e860bdae9cd5d718d4c15a3e2123419d0968e8e92ea',
+        'size': 17439400, 'symbol_address': 0x950760, 'symbol_size': 0x70,
+        'site': 0x95077c, 'target': 0x9507a0, 'original': bytes.fromhex('caa3ff97'),
+    },
 }
+for source, recipe in PROFILES.items():
+    recipe['before'] = source
 
 
 def source_profile(data):
@@ -42,10 +56,16 @@ def phone_hashes(profile):
     """Accept the preload fix only for authenticated, byte-identical inputs."""
     from phone_profile import modern_runtime
     original = profile['pins']['hwui']
-    if modern_runtime(profile) and original == PHONE_BEFORE:
-        return (original, PHONE_AFTER)
+    if modern_runtime(profile) and original in PROFILES:
+        return (original, PROFILES[original]['after'])
     return (original,)
 
+
+def preload_receipt(source):
+    recipe = PROFILES.get(source)
+    if recipe is None:
+        raise RuntimeError('No verified Xiaomi Vulkan HWUI preload profile.')
+    return {'before': source, 'after': recipe['after'], 'profile': recipe['name']}
 
 def preload_symbol(data):
     """Resolve the exported function and its file offset from this ELF."""

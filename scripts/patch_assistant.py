@@ -33,7 +33,15 @@ def profile(source=PHONE_SOURCE, firmware=None):
             raise RuntimeError('Unsupported XiaoAI OTA identity.')
         return {**MANIFEST, 'apk_sha256': verified['pins']['assistant_apk']}
     if source == PAD_SOURCE:
-        return {**MANIFEST, 'apk_sha256': PAD_APK_SHA256}
+        if firmware is None:
+            return {**MANIFEST, 'apk_sha256': PAD_APK_SHA256}
+        from os4_pad import LEGACY_HYPEROS, profile as pad_profile
+        verified = pad_profile(firmware['hyperos'])
+        if firmware['source_archive_sha256'] != verified['source_archive_sha256']:
+            raise RuntimeError('Unsupported XiaoAI OTA identity.')
+        apk = (PAD_APK_SHA256 if verified['hyperos'] == LEGACY_HYPEROS
+               else verified['pins']['assistant_apk'])
+        return {**MANIFEST, 'apk_sha256': apk}
     raise RuntimeError('Unsupported XiaoAI firmware profile.')
 
 

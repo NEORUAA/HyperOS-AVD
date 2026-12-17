@@ -10,7 +10,7 @@ import tempfile
 import zipfile
 
 from common import ROOT, sha256, sdk_path
-from patch_gnss import ARTIFACTS, OS4_18_SHA256, java, output_receipt
+from patch_gnss import ARTIFACTS, OS4_18_SHA256, OS4_100_PHONE_SHA256, java, output_receipt
 
 TARGETS = {
     'qualcomm': ('/system_ext/priv-app/com.qualcomm.location/com.qualcomm.location.apk',
@@ -34,6 +34,24 @@ SERVICE_RECIPES = {
     TARGETS['services'][1]: AFTER['services'],
     output_receipt(OS4_18_SHA256)['after']:
         'a9c0fabb2527c60c27c0498113f2aad337fea617b9ee5aea3470912771172a88',
+}
+IMAGE_RECIPES = {
+    OS4_100_PHONE_SHA256: {
+        'firmware': 'OS4.0.100.1.XFRCNXM',
+        'targets': {
+            'services': (output_receipt(OS4_100_PHONE_SHA256)['after'],
+                         'd583a933f1fbc35783ee46be3399d1c3b13c84b110dc93938dd6fd999eea86c0', {}),
+            'miui-services': (
+                '5106e87a961def41083675eff8c7da9028a283edd7f7ce24c63ddc7862326877',
+                '3e284a08f9a5df5b077bbf8f4e397149ac4829b943b63f97dbfcc6c05992e02e',
+                {'init(Landroid/content/Context;)V':
+                     'fc5deda4cc97ec9a8604b5fb402f02f94ac18e64425ada82d111225a7309e4b3',
+                 'onAlarm()V':
+                     'bde980b145d04432fb8812bcb367091c8b84343c0a6af3af3c9ef66c942544e5'}),
+            'registration': ('c1425c90e93a7654232b1d3a1263d302558f07512e8de36a70e7659454e1a2f0',
+                             'de019a728d1528cab9c3a39d5da4aa632355ef082c2e8b793c3a9efb6719dea6', {}),
+        },
+    },
 }
 PROBE_SHA256 = 'af7486c1f98e01641c10d5089fd46348ce612c6fbf15c1581f50a6bacb6f402a'
 PROBE_SOURCE_SHA256 = 'd5a1290eaeb63b1f3f9e5b2f72b12dd14239ba4441604d4dd1bff85d895d2fa0'
@@ -84,6 +102,12 @@ def select_recipe(kind, source):
         raise RuntimeError('Unsupported boot service input: ' + kind)
     digest = hashlib.sha256(source).hexdigest() if isinstance(source, bytes) else source
     path, frozen_before, dex = TARGETS[kind]
+    for image in IMAGE_RECIPES.values():
+        target = image['targets'].get(kind)
+        if target is not None and digest == target[0]:
+            before, after, method_hashes = target
+            return {'path': path, 'before': before, 'after': after, 'dex': dex,
+                    'method_hashes': dict(method_hashes)}
     if kind == 'services':
         after = SERVICE_RECIPES.get(digest)
     else:
@@ -95,30 +119,48 @@ def select_recipe(kind, source):
 
 def image_receipt(services_before=None):
     """Return the frozen receipt by default or one exact registered variant."""
+    image = next((value for value in IMAGE_RECIPES.values()
+                  if value['targets']['services'][0] == services_before), None)
     targets = {}
     for name, (_, before, _) in TARGETS.items():
-        recipe = select_recipe(name, services_before
-                               if name == 'services' and services_before is not None else before)
+        if image is not None and name in image['targets']:
+            before = image['targets'][name][0]
+        elif name == 'services' and services_before is not None:
+            before = services_before
+        recipe = select_recipe(name, before)
         targets[name] = {key: recipe[key] for key in ('path', 'before', 'after')}
     # The firmware field records audited origin, not a runtime version selector.
-    return {'schema': 1, 'firmware': 'OS4.0.18.0.XFRCNXM',
+    firmware = image['firmware'] if image is not None else 'OS4.0.18.0.XFRCNXM'
+    return {'schema': 1, 'firmware': firmware,
             'targets': targets, 'probe_sha256': PROBE_SHA256}
 
 
-def image_receipts():
+def image_receipts(*, include_new=True):
     """Enumerate exact historical and modern recipes for offline consumers."""
-    return tuple(image_receipt(before) for before in SERVICE_RECIPES)
+    sources = list(SERVICE_RECIPES)
+    if include_new:
+        sources.extend(image['targets']['services'][0] for image in IMAGE_RECIPES.values())
+    return tuple(image_receipt(before) for before in sources)
 
 
-def validate_image_receipt(marker):
+def validate_image_receipt(marker, *, source_sha256=None):
     """Reject extra fields and malformed types, including bool/integer aliases."""
     try:
         encoded = json.dumps(marker, sort_keys=True, allow_nan=False)
     except (TypeError, ValueError) as error:
         raise RuntimeError('Unsupported boot service image receipt.') from error
     for receipt in image_receipts():
-        if encoded == json.dumps(receipt, sort_keys=True, allow_nan=False):
-            return receipt
+        if encoded != json.dumps(receipt, sort_keys=True, allow_nan=False):
+            continue
+        before = receipt['targets']['services']['before']
+        if source_sha256 is not None:
+            source = IMAGE_RECIPES.get(source_sha256)
+            if source is not None:
+                if before != source['targets']['services'][0]:
+                    break
+            elif before not in SERVICE_RECIPES:
+                break
+        return receipt
     raise RuntimeError('Unsupported boot service image receipt.')
 
 
@@ -172,7 +214,6 @@ def image_replacements(inputs, work):
     if set(inputs) != set(TARGETS):
         raise RuntimeError('Expected all pinned boot service inputs.')
     work = Path(work)
-    work.mkdir(parents=True, exist_ok=True)
     # Refuse every input before creating any patched output.
     selected = {}
     for name, data in inputs.items():
@@ -180,6 +221,10 @@ def image_replacements(inputs, work):
             selected[name] = select_recipe(name, data)
         except RuntimeError as error:
             raise RuntimeError('Unsupported image boot service: ' + name) from error
+    receipt = image_receipt(selected['services']['before'])
+    if any(selected[name]['before'] != target['before'] for name, target in receipt['targets'].items()):
+        raise RuntimeError('Boot service inputs belong to different image recipes.')
+    work.mkdir(parents=True, exist_ok=True)
     replacements = {}
     for name, data in inputs.items():
         suffix = '.apk' if name in ('qualcomm', 'registration') else '.jar'
@@ -193,7 +238,7 @@ def image_replacements(inputs, work):
     from image_kernel_services import PATH, image_script
     replacements[PATH.lstrip('/')] = (
         image_script(), 0o755, 'u:object_r:system_file:s0')
-    return replacements, image_receipt(selected['services']['before'])
+    return replacements, receipt
 
 
 def kernel_probe(destination):
@@ -429,7 +474,8 @@ def patch(kind, source, destination):
                                       '-o', str(temp / 'smali')], check=True, capture_output=True)
             for relative, signature, checksum, edit in EDITS[kind]:
                 path = temp / 'smali' / relative
-                path.write_text(edit_method(path.read_text(), signature, checksum, edit))
+                expected = recipe.get('method_hashes', {}).get(signature, checksum)
+                path.write_text(edit_method(path.read_text(), signature, expected, edit))
             subprocess.run(command + ['org.jf.smali.Main', 'assemble', '-j', '1', str(temp / 'smali'),
                                       '-o', str(temp / 'fixed.dex')], check=True, capture_output=True)
             # Validate the emitted dex independently before writing any output.

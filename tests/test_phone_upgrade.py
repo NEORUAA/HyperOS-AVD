@@ -78,18 +78,29 @@ class PhoneUpgradeTests(unittest.TestCase):
             parsed, _ = setup.read_manifest(str(path))
             from patch_boot_services import image_receipts
             for version in (NEW, LATEST):
-                for recipe in image_receipts():
+                for recipe in image_receipts(include_new=False):
                     value = copy.deepcopy(target)
                     value.update(version=R5 if version == NEW else R6, hyperos=version)
                     value['build'].update(hyperos=version, archive_sha256=ARCHIVES[version], boot_service_fix=recipe)
                     path.write_text(json.dumps(value))
                     with self.subTest(source=version, recipe=recipe['targets']['services']['before']):
                         self.assertEqual(setup.read_manifest(str(path))[0], value)
-                    if version == NEW and recipe != image_receipts()[0]:
+                    if version == NEW and recipe != image_receipts(include_new=False)[0]:
                         value['compatibility']['minimum_installer'] = '1.2.2'
                         path.write_text(json.dumps(value))
                         with self.assertRaises(RuntimeError):
                             setup.read_manifest(str(path))
+            current = copy.deepcopy(target)
+            firmware = '4.0.100.1.XFRCNXM'
+            current.update(version='v0.2.6-a17-hyperos4-hongkong-r7.0', hyperos=firmware)
+            current['build'].update(hyperos=firmware, archive_sha256=ARCHIVES[firmware],
+                                    boot_service_fix=image_receipts()[-1])
+            self.assertEqual(setup.validate_manifest(current), current)
+            self.assertTrue(manage.firmware_change(parsed, current))
+            manage.compatible(parsed, current)
+            current['build']['boot_service_fix'] = image_receipts(include_new=False)[-1]
+            with self.assertRaisesRegex(RuntimeError, 'boot service profile'):
+                setup.validate_manifest(current)
             for version in ('v0.2.0-a17-hyperos4-hongkong-r1', R2, R3, R4, R5):
                 source = copy.deepcopy(original if version in ('v0.2.0-a17-hyperos4-hongkong-r1', R2) else previous)
                 source['version'] = version
@@ -137,7 +148,7 @@ class PhoneUpgradeTests(unittest.TestCase):
 
     def test_new_source_release_metadata_preserves_recipe_and_selects_r6_patch(self):
         from patch_boot_services import image_receipts
-        recipe = image_receipts()[-1]
+        recipe = image_receipts(include_new=False)[-1]
         build = {'source': common.OS4_SOURCE, 'hyperos': LATEST, 'android_api': 37, 'archive_sha256': ARCHIVES[LATEST], 'adb_authentication': True, 'flutter_render_fix': 6, 'native_quickstep_identity': True, 'preinstalled_apps': {'apps': ['fixture']}, 'avd_defaults': {'fixture': True}, 'boot_service_fix': recipe, 'rear_display': {'source': LATEST}, 'lockscreen_video_fix': {'audited': True}}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

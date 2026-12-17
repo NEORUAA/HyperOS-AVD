@@ -220,14 +220,19 @@ def catalog():
     for before, row in hwui.PROFILES.items():
         profiles.append(_profile('hwui-' + _slug(row['name']), 'hwui', before, row['after'],
                                  ((row['site'], row['original'], hwui.REPLACEMENT),)))
+    for marker, _, sites in lockscreen.RECIPES.values():
+        identifier = ('lockscreen-video-fastplayer' if marker['native_before'] == lockscreen.BEFORE
+                      else 'lockscreen-video-fastplayer-' + marker['native_before'][:12])
+        profiles.append(_profile(identifier, 'lockscreen-video', marker['native_before'],
+                                 marker['native_sha256'], sites))
+    for apk, recipes in navigation.FACTORY_DEADLINES.items():
+        suffix = '' if apk == navigation.APK_SHA256 else '-' + apk[:12]
+        for library, name in (('libapp.so', 'recents-deadline'),
+                              ('libapp_launcher.so', 'route-watchdog')):
+            before, after, sites = recipes[library]
+            profiles.append(_profile('navigation-' + name + suffix, 'navigation', before, after, sites))
     profiles.extend((
         _profile('assistant-mgl2', 'assistant', assistant.BEFORE, assistant.AFTER, assistant.SITES),
-        _profile('lockscreen-video-fastplayer', 'lockscreen-video', lockscreen.BEFORE,
-                 lockscreen.AFTER, lockscreen.SITES),
-        _profile('navigation-recents-deadline', 'navigation', navigation.AOT_BEFORE,
-                 navigation.AOT_AFTER, navigation.AOT_SITES),
-        _profile('navigation-route-watchdog', 'navigation', navigation.WATCHDOG_BEFORE,
-                 navigation.WATCHDOG_AFTER, navigation.WATCHDOG_SITES),
         _profile('composer-plane-alpha', 'composer', composer.BEFORE, composer.AFTER, composer.SITES),
         _profile('rear-display-secondary-timing', 'rear-display', rear.BEFORE, rear.AFTER, rear.SITES),
         _profile('display-privacy-disabled-state', 'display-privacy', privacy.BEFORE,

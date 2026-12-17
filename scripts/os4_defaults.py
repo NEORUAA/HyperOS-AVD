@@ -282,10 +282,22 @@ def legacy_refresh_wrapper(profile=None):
 def display_capability_script():
     """Share audited display content and live hardware checks with Core."""
     from patch_display_metadata import RECIPES
-    from patch_lockscreen_video import APK, APK_SHA256 as aod_sha
+    from patch_lockscreen_video import APK, APK_SHA256 as aod_sha, RECIPES as aod_recipes
+    from phone_profile import ARCHIVES, profile
+    aod_sources = {(MODEL_SHA256, aod_sha)}
+    for version in ARCHIVES:
+        selected = profile(version)
+        checksum = selected['pins'].get('aod_apk')
+        if checksum in aod_recipes:
+            aod_sources.add((selected['model_xml_sha256'], checksum))
+    aod_cases = '|'.join(model + ':' + apk for model, apk in sorted(aod_sources))
     # The debug transaction was reviewed in the complete ARM64 SF input. The
     # metadata producer's derivative only changes its unrelated Dolby branch.
-    sf = {'fef17e489200a456fcff3cc32fc3e8f6b692526fe72afbdd30d313286c809559'}
+    sf = {
+        'fef17e489200a456fcff3cc32fc3e8f6b692526fe72afbdd30d313286c809559',
+        '4ea50a12553fcef1ca5e982672516a1b50eb2d9da10d85356874d423b6f12ff6',
+        '4a627459ee58fde9a169d74b2cc226a3c60fd4e2575ead9888627ded4130a6fc',
+    }
     before = '8fdf4dfa2a53a8cc7dcf298be651b38cebe39cf8d5af7d94a6a689b766e2928c'
     sf.add(before)
     sf.add(RECIPES[before]['after'])
@@ -311,9 +323,13 @@ display_refresh_capable() {
         END {exit !found || bad}'
 }
 display_aod_capable() {
-    display_defaults_guard &&
-        [ "$(display_file_sha /product/etc/device_features/emu64a.xml)" = ''' + MODEL_SHA256 + ''' ] &&
-        [ "$(display_file_sha ''' + APK + ''')" = ''' + aod_sha + ''' ]
+    display_defaults_guard || return 1
+    model=$(display_file_sha /product/etc/device_features/emu64a.xml) || return 1
+    apk=$(display_file_sha ''' + APK + ''') || return 1
+    case "$model:$apk" in
+        ''' + aod_cases + ''') ;;
+        *) return 1 ;;
+    esac
 }
 ''').encode()
 
@@ -334,6 +350,8 @@ log -t HyperOSAVDRefresh 'Physical and compositor render rates locked to 60 Hz.'
 '''
     return aod, refresh
 
+
+LEGACY_CONTENT_REFRESH_SHA256 = 'c0f09b4945d17baf8120a475e7d67e21e74f15f91211149441579c4995148194'
 
 def refresh_wrapper(profile=None):
     """Wait for boot, then apply the same current image capability checks."""
@@ -469,7 +487,7 @@ def apply_refresh_runtime(config):
     current = current.split()[0] if current else ''
     # The previous release's verified service is safe to migrate even when an
     # upgrade did not carry the host-side local receipt into its new runtime.
-    owned = {checksum, hashlib.sha256(REFRESH_WRAPPER).hexdigest()}
+    owned = {checksum, hashlib.sha256(REFRESH_WRAPPER).hexdigest(), LEGACY_CONTENT_REFRESH_SHA256}
     from phone_profile import ARCHIVES, profile
     from os4_pad import refresh_script as legacy_pad_refresh
     owned.update(hashlib.sha256(legacy_refresh_wrapper(profile(version))).hexdigest() for version in ARCHIVES)

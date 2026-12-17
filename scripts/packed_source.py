@@ -25,13 +25,8 @@ def source_info(root, expected_source=None):
         if info.get('archive_sha256') != selected['archive_sha256']:
             raise RuntimeError('Expected the source-pinned official hongkong image.')
     elif info.get('source') == 'official-yingtian-ota':
-        from os4_pad import PROFILE, SOURCE
-        expected = {'source': SOURCE, 'device': PROFILE['device'], 'hyperos': PROFILE['hyperos'],
-                    'archive_sha256': PROFILE['source_archive_sha256'], 'display': PROFILE['display'],
-                    'model_xml_sha256': PROFILE['model_xml_sha256'],
-                    'identity_source_sha256': PROFILE['source_sha256']}
-        if any(info.get(key) != value for key, value in expected.items()):
-            raise RuntimeError('Expected the source-pinned official yingtian image.')
+        from os4_pad import validate_source_receipt
+        validate_source_receipt(info)
     else:
         raise RuntimeError('A packed candidate requires an owned official OS4 build.')
     packed = root / 'images/system.img'

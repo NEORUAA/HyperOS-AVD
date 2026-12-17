@@ -20,6 +20,9 @@ from patch_xqos import ABSENT_NODES, REQUIRES
 
 NATIVE = '/system/lib64/libgui.so'
 SYMBOL = b'_ZN7android19BufferQueueProducer14sendPerfSignalEii'
+PROLOGUE = 'ffc301d1fd7b03a9f85f04a9f65705a9f44f06a9fdc3009158d03bd5f403022af503012a081740f9f30300aaa8831ff8'
+EPILOGUE = '081740f9a9835ff81f0109eb21050054f44f46a9f65745a9f85f44a9fd7b43a9ffc30191c0035fd6'
+CHECKED_RETURN_BRANCH = '3b000014'
 RECIPES = {
     'cb95f2a18debffeb3389b75b7366bddba2e9516d7130f73e35391524d931ec91': {
         'size': 2398424,
@@ -30,10 +33,22 @@ RECIPES = {
         'function_before': '0394bd116688cc748d3d360c81b0cf7b85a3b088ce5f6140e2dee25d4f5c0e01',
         'function_after': 'aefcdfe3df0f161c15deec180344d5a0061136d2e584e1f612132b9c383ab1a6',
         'site': 0x153fb0, 'instruction': 'e8b60294', 'gettid_plt': 0x201b50,
-        'target': 0x15409c, 'replacement': '3b000014',
-        'prologue': 'ffc301d1fd7b03a9f85f04a9f65705a9f44f06a9fdc3009158d03bd5f403022af503012a081740f9f30300aaa8831ff8',
-        'epilogue': '081740f9a9835ff81f0109eb21050054f44f46a9f65745a9f85f44a9fd7b43a9ffc30191c0035fd6',
+        'target': 0x15409c, 'replacement': CHECKED_RETURN_BRANCH,
+        'prologue': PROLOGUE, 'epilogue': EPILOGUE,
         'driver_path_offset': 0x80826,
+    },
+    '5b4c8006cf69b2c21a8bdba50cd59925f0a0612ce214ccedc1422c49d5c37ea1': {
+        'size': 2432528,
+        'after': '1bb2fd896c203718d41105f3c5346e4bc00a35bb8c67fa34512789bd8f329517',
+        'text': (1, 6, 0xdc000, 0xdc000, 0x12bd10),
+        'immutable_sha256': '2de7df1688d7d5210a447d16ed67cf68ca38af8189926797b07e073439d503a9',
+        'address': 0x155a30, 'function_size': 464,
+        'function_before': '464a389c48640ed00c471f93ff4b83cbba94d0e3bb128a948d0cba690dbee359',
+        'function_after': '77d5c2d4cdb0b4362e6f3b75b50bda355bfff689d00d8a59f5a2b6a9830759f6',
+        'site': 0x155a60, 'instruction': '88cb0294', 'gettid_plt': 0x208880,
+        'target': 0x155b4c, 'replacement': CHECKED_RETURN_BRANCH,
+        'prologue': PROLOGUE, 'epilogue': EPILOGUE,
+        'driver_path_offset': 0x8090c,
     },
 }
 

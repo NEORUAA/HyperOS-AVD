@@ -203,6 +203,18 @@ class ReproducibleRecipeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'reproducible GNSS source'):
             gnss.output_receipt(gnss.PAD_SHA256)
 
+    def test_new_phone_receipt_must_match_both_ota_services_and_whole_boot_recipe(self):
+        source = gnss.OS4_100_PHONE_SHA256
+        marker = boot.image_receipt(gnss.output_receipt(source)['after'])
+        self.assertEqual(boot.validate_image_receipt(marker, source_sha256=source), marker)
+        older = boot.image_receipt(gnss.output_receipt(gnss.OS4_18_SHA256)['after'])
+        for wrong, checksum in ((marker, gnss.OS4_18_SHA256), (older, source)):
+            with self.assertRaisesRegex(RuntimeError, 'Unsupported boot service image receipt'):
+                boot.validate_image_receipt(wrong, source_sha256=checksum)
+        marker['targets']['registration'] = older['targets']['registration']
+        with self.assertRaisesRegex(RuntimeError, 'Unsupported boot service image receipt'):
+            boot.validate_image_receipt(marker)
+
     def test_gnss_tool_receipt_is_a_fresh_complete_copy(self):
         receipt = gnss.output_receipt(gnss.OS4_18_SHA256)
         self.assertEqual(receipt['before'], gnss.OS4_18_SHA256)

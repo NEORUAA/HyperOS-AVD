@@ -28,7 +28,7 @@ def context_from_image(build, read):
     if any(build.get(key) is not None for key in ('rear_display', 'rear_display_wake_fix',
                                                  'rear_display_composer_fix', 'goldfish_sync_fix')):
         from apply_rear_display_fix import EXPECTED_WAKE_MANIFEST, validate_build
-        from rear_display_config import MARKER_PATH, SOURCE_SHA256
+        from rear_display_config import MARKER_PATH
         marker = validate_build(build)
         wake = build['rear_display_wake_fix']
         if wake != EXPECTED_WAKE_MANIFEST:
@@ -39,7 +39,7 @@ def context_from_image(build, read):
                  pin(wake['script_path'], wake['script_sha256']),
                  pin(marker['overlay_path'], marker['overlay_sha256'])]
         files += [pin(row['config'], row['config_sha256']) for row in marker['displays']]
-        files += [pin('/' + path, checksum) for path, checksum in SOURCE_SHA256.items()]
+        files += [pin('/' + path, checksum) for path, checksum in marker['source_sha256'].items()]
         result['rear'] = {'files': files, 'display_id': wake['display_id'],
                           'group_id': wake['display_group_id'],
                           'unique_id': wake['display_unique_id'],

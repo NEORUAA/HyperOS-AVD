@@ -66,7 +66,12 @@ def legacy_boot_script(source=PHONE_SOURCE, firmware=None):
     gate = '[ "$(getprop ro.miui.product.home)" = com.miui.home ] || exit 1\n'
     if BOOT_SCRIPT.count(checksum) != 1 or BOOT_SCRIPT.count(gate) != 1:
         raise RuntimeError('Unexpected XiaoAI boot script guards.')
-    device, incremental = ('yingtian', 'OS4.0.15.0.XBMCNXM') if source == PAD_SOURCE else ('hongkong', firmware['incremental'])
+    if source == PAD_SOURCE:
+        from os4_pad import LEGACY_HYPEROS
+        device = 'yingtian'
+        incremental = LEGACY_HYPEROS if firmware is None else firmware['hyperos']
+    else:
+        device, incremental = 'hongkong', firmware['incremental']
     pad_gate = ('[ "$(getprop ro.boot.hardware)" = ranchu ] || exit 1\n'
                 f'[ "$(getprop ro.product.device)" = {device} ] || exit 1\n'
                 f'[ "$(getprop ro.mi.os.version.incremental)" = {incremental} ] || exit 1\n')
@@ -97,9 +102,13 @@ def install(config, sources=(PHONE_SOURCE,)):
     lifecycle = lifecycle_preserved(root, config, MODULE)
     if lifecycle:
         return lifecycle
-    source = json.loads((ROOT / 'local/build.json').read_text())['source']
-    from phone_profile import profile_from_build
-    firmware = profile_from_build() if source == PHONE_SOURCE else None
+    build = json.loads((ROOT / 'local/build.json').read_text())
+    source = build['source']
+    if source == PAD_SOURCE:
+        from os4_pad import profile_from_build
+    else:
+        from phone_profile import profile_from_build
+    firmware = profile_from_build(build)
     selected = profile(source, firmware)
     checksum = selected['apk_sha256']
     if root(config, 'getprop ro.boot.qemu.avd_name') != config['name']:
@@ -128,7 +137,7 @@ def install(config, sources=(PHONE_SOURCE,)):
         refresh_saved()
         if source == PAD_SOURCE:
             if saved:
-                script_hash = hashlib.sha256(boot_script(source).encode()).hexdigest()
+                script_hash = hashlib.sha256(boot_script(source, firmware).encode()).hexdigest()
                 if root(config, f'sha256sum {MODULE}/service.sh').split()[0] != script_hash:
                     raise RuntimeError('Unsupported saved tablet XiaoAI service script.')
                 root(config, 'set -e\n' + mutation_guard(MODULE) + f'sh {MODULE}/service.sh')
@@ -140,7 +149,7 @@ def install(config, sources=(PHONE_SOURCE,)):
     if saved:
         refresh_saved()
         if source == PAD_SOURCE:
-            script_hash = hashlib.sha256(boot_script(source).encode()).hexdigest()
+            script_hash = hashlib.sha256(boot_script(source, firmware).encode()).hexdigest()
             if root(config, f'sha256sum {MODULE}/service.sh').split()[0] != script_hash:
                 raise RuntimeError('Unsupported saved tablet XiaoAI service script.')
         root(config, 'set -e\n' + mutation_guard(MODULE) + f'sh {MODULE}/service.sh')

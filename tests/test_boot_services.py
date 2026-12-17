@@ -225,7 +225,7 @@ class BootServiceTests(unittest.TestCase):
             from image_kernel_services import image_script
             payloads['/system/etc/hyperos-kernel-services.sh'] = image_script()
             for version in ('4.0.18.0.XFRCNXM', '4.0.24.0.XFRCNXM'):
-                for marker in fixes.image_receipts():
+                for marker in fixes.image_receipts(include_new=False):
                     selected = profile(version)
                     row = marker['targets']['services']
                     files = {**payloads, row['path']: variants[row['before']]}
@@ -609,7 +609,7 @@ class ImageKernelServicesTests(unittest.TestCase):
                 self.assertFalse(events)
 
     def test_known_individual_pins_cannot_authorize_a_mixed_recipe(self):
-        frozen, modern = services.image_receipts()
+        frozen, modern = services.image_receipts(include_new=False)
         modern = json.loads(json.dumps(modern))
         modern['targets']['qualcomm']['after'] = digest(b'audited second Qualcomm fixture')
         with patch.object(services, 'image_receipts', return_value=(frozen, modern)):
@@ -638,9 +638,16 @@ class ImageKernelServicesTests(unittest.TestCase):
         self.assertIn(KERNEL_SCRIPT_SHA256, helper.accepted_hashes({**build, 'boot_policy': {}}))
         modern = profile('4.0.24.0.XFRCNXM')
         new = {**build, 'hyperos': modern['hyperos'], 'archive_sha256': modern['archive_sha256']}
-        self.assertEqual(helper.accepted_hashes(new), (helper.image_script_sha256(),))
-        for marker in services.image_receipts()[1:]:
-            self.assertEqual(helper.accepted_hashes({**build, 'boot_service_fix': marker}), (helper.image_script_sha256(),))
+        prior_helper = 'ff42a64174a99b61177c9bdd1e5a2895f379b6ba344546b3cc932df8041d5016'
+        self.assertEqual(helper.accepted_hashes(new), (helper.image_script_sha256(), prior_helper))
+        updated = profile('4.0.100.1.XFRCNXM')
+        marker = services.image_receipts()[-1]
+        self.assertEqual(helper.accepted_hashes({**build, 'boot_service_fix': marker}),
+                         (helper.image_script_sha256(),))
+        self.assertEqual(helper.accepted_hashes({**new, 'hyperos': updated['hyperos'],
+                                                 'archive_sha256': updated['archive_sha256'],
+                                                 'boot_service_fix': marker}),
+                         (helper.image_script_sha256(),))
 
     def test_current_image_producer_uses_the_same_exact_generated_helper(self):
         originals = {name: ('original ' + name).encode() for name in services.TARGETS}

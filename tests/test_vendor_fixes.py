@@ -268,6 +268,21 @@ class AssistantGuardTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Unsupported XiaoAI firmware'):
             boot_script('unknown-ota')
 
+    def test_new_phone_and_pad_profiles_use_the_same_verified_xiaoai_engine(self):
+        from os4_pad import profile as pad_profile
+        from phone_profile import profile as phone_profile
+
+        for source, firmware in ((PHONE_SOURCE, phone_profile('4.0.100.1.XFRCNXM')),
+                                 (PAD_SOURCE, pad_profile())):
+            with self.subTest(source=source):
+                expected = {**MANIFEST, 'apk_sha256': firmware['pins']['assistant_apk']}
+                self.assertEqual(profile(source, firmware), expected)
+                script = boot_script(source, firmware)
+                self.assertIn('APK_HASH=' + expected['apk_sha256'], script)
+                self.assertIn('LIB_HASH=' + AFTER, script)
+                incremental = firmware.get('incremental', firmware['hyperos'])
+                self.assertIn('= ' + incremental + ' ]', script)
+
     def test_phone_default_refuses_tablet_before_adb(self):
         import apply_flutter_fix
         with tempfile.TemporaryDirectory() as directory:
@@ -294,13 +309,14 @@ class AssistantGuardTest(unittest.TestCase):
                 self.assertFalse((folder / 'work').exists())
 
     def test_pad_existing_module_checks_script_and_all_namespaces(self):
+        from os4_pad import PROFILE, source_receipt
         config = {'name': 'HyperOS_4_Pad9ProMax_API_37', 'port': 5582}
         selected = profile(PAD_SOURCE)
         script_hash = hashlib.sha256(boot_script(PAD_SOURCE).encode()).hexdigest()
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             (folder / 'local').mkdir()
-            (folder / 'local/build.json').write_text(json.dumps({'source': PAD_SOURCE}))
+            (folder / 'local/build.json').write_text(json.dumps(source_receipt(PROFILE)))
             with mock_patch.object(apply_assistant_fix, 'ROOT', folder), mock_patch.object(apply_assistant_fix, 'official'), mock_patch.object(apply_assistant_fix, 'root', side_effect=['', config['name'], 'package:' + APK, PAD_APK_SHA256 + '  ' + APK, json.dumps(selected), AFTER + '  ' + NATIVE, script_hash + '  post-fs-data.sh', script_hash + '  service.sh', script_hash + '  service.sh', '', '']) as root, mock_patch.object(apply_assistant_fix, 'adb') as adb:
                 self.assertEqual(apply_assistant_fix.install(config, sources=(PAD_SOURCE,)), selected)
                 self.assertTrue(root.call_args_list[-2].args[1].endswith('sh ' + apply_assistant_fix.MODULE + '/service.sh'))

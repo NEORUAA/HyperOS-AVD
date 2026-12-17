@@ -23,14 +23,15 @@ def is_os4():
 
 def vulkan_features(build):
     """Select audited descriptor, submission and presentation workarounds."""
-    from patch_pad_hwui import BEFORE, AFTER, PHONE_BEFORE, PHONE_AFTER, PHONE_PROFILE
+    from patch_pad_hwui import BEFORE, AFTER, PROFILES, preload_receipt
     renderer, receipt = build.get('hwui_renderer'), build.get('hwui')
-    phone = {'before': PHONE_BEFORE, 'after': PHONE_AFTER, 'profile': PHONE_PROFILE}
+    source = receipt.get('before') if isinstance(receipt, dict) else None
+    verified = isinstance(source, str) and source in PROFILES and receipt == preload_receipt(source)
     pad = {'before': BEFORE, 'after': AFTER}
     # Delivered Pad receipts predate the renderer field and describe the exact
     # baked Vulkan recipe. No other receipt may infer a missing renderer.
     verified_pad = receipt == pad and (renderer == 'skiavk' or 'hwui_renderer' not in build)
-    if not (verified_pad or receipt == phone and renderer == 'skiavk'):
+    if not (verified_pad or verified and renderer == 'skiavk'):
         return []
     from rear_display_config import runtime_options
     features = VULKAN_BASE_FEATURES

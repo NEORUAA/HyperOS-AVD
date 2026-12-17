@@ -18,8 +18,8 @@ import tempfile
 import zipfile
 import zlib
 
-from patch_boot_services import SERVICE_RECIPES
-from patch_gnss import OS4_18_SHA256, output_receipt
+from patch_boot_services import SERVICE_RECIPES, select_recipe
+from patch_gnss import OS4_18_SHA256, OS4_100_PHONE_SHA256, output_receipt
 from patch_wifi_capabilities import _unpack, _uleb
 
 PATH = '/system/framework/services.jar'
@@ -55,6 +55,41 @@ SITES = (
     (DEX_OFFSET + CODE_OFFSET + 16, BODY_BEFORE.hex(), BODY_AFTER.hex()),
     (40101713, '1a3534f0', 'e59189c4'),
 )
+UPDATED_BEFORE = select_recipe('services', output_receipt(OS4_100_PHONE_SHA256)['after'])['after']
+UPDATED_BODY = bytes.fromhex(
+    'dd001001120112123800190054a38d26170440420f009e050e04390d0400012828'
+    '02011855a9fe2501b401c77407568c03000a00380003000f0270309c8aba010a00'
+    '380003000f020f01')
+UPDATED_DEX_OFFSET = 21669989
+UPDATED_CODE_OFFSET = 0x3929e0
+PROFILES = {
+    BEFORE: {'after': AFTER, 'size': SIZE,
+             'layout': (DEX_OFFSET, DEX_SIZE, SITES[0][0], SITES[3][0]),
+             'dex_before': DEX_BEFORE, 'dex_after': DEX_AFTER,
+             'code_header': CODE_HEADER, 'helper_header': HELPER_HEADER,
+             'methods': {METHOD: (CODE_OFFSET, 1, 35344), HELPER: (HELPER_OFFSET, 2, 35465)},
+             'helper_sha256': HELPER_SHA256, 'sites': SITES},
+    UPDATED_BEFORE: {
+        'after': '65fa953de43064b20bc9a39e4a63b0f4c1452b5acd01789aa511299e001ae420',
+        'size': 40160639,
+        'layout': (UPDATED_DEX_OFFSET, 11776480, 21669961, 40153837),
+        'dex_before': '9354f38411a0b25c34c0708f1cda6a16c3cbaae570b7b2c9a8e67c93c3e3d281',
+        'dex_after': 'd2c05fada32428af966b3b0daf07895cf6cf9a194c2f4c92daa9e3de9405a87f',
+        'code_header': (17, 7, 7, 0, 6602388, 37),
+        'helper_header': (12, 3, 3, 1, 6600561, 113),
+        'methods': {METHOD: (UPDATED_CODE_OFFSET, 1, 35363), HELPER: (0x390d88, 2, 35484)},
+        'helper_sha256': 'a134c579e21761c90cae311bcf00e5745e7dbd873e0796713bc8eac23a8e3b35',
+        'sites': (
+            (21669961, '98b741bd', '62a6cef3'),
+            (UPDATED_DEX_OFFSET + 8, '1e91570300b2416d1fc0c404c9f98dc9af0388264e6ec1bd',
+             '6790d0d8b92093ac608002cb468f66b114600454fafa026b'),
+            # The same control-flow and register contract with rebased DEX references.
+            (UPDATED_DEX_OFFSET + UPDATED_CODE_OFFSET + 16, UPDATED_BODY.hex(),
+             (UPDATED_BODY[:8] + GATE + UPDATED_BODY[8:0x21 * 2] + bytes.fromhex('0f00')).hex()),
+            (40153837, '98b741bd', '62a6cef3'),
+        ),
+    },
+}
 
 
 def _sha(data):
@@ -111,7 +146,7 @@ def _layout(data):
     return selected
 
 
-def _methods(dex):
+def _methods(dex, expected=None):
     """Resolve the exact motion entry and untouched bool helper through DEX tables."""
     def table(offset, width):
         count, start = _unpack(dex, offset, '<II')
@@ -180,74 +215,83 @@ def _methods(dex):
                 if descriptor not in (METHOD, HELPER) or descriptor in result:
                     raise RuntimeError('Unexpected rear-input motion ABI.')
                 result[descriptor] = (code, access, method_id)
-    if result != {METHOD: (CODE_OFFSET, 1, 35344), HELPER: (HELPER_OFFSET, 2, 35465)}:
+    if result != (PROFILES[BEFORE]['methods'] if expected is None else expected):
         raise RuntimeError('Missing or ambiguous audited rear-input methods.')
     return result
 
 
-def audit(data):
+def _verify(data):
     if not isinstance(data, (bytes, bytearray)):
         raise RuntimeError('Unsupported rear-input framework JAR input.')
     data = bytes(data)
     identity = _sha(data)
-    if identity not in (BEFORE, AFTER):
+    source = next((before for before, row in PROFILES.items() if identity in (before, row['after'])), None)
+    if source is None:
         raise RuntimeError('Unsupported rear-input framework JAR SHA-256: ' + identity)
-    patched = identity == AFTER
-    if (len(data) != SIZE or _layout(data) !=
-            (DEX_OFFSET, DEX_SIZE, SITES[0][0], SITES[3][0])):
+    row = PROFILES[source]
+    patched = identity == row['after']
+    if len(data) != row['size'] or _layout(data) != row['layout']:
         raise RuntimeError('Unexpected rear-input ZIP layout.')
-    dex = data[DEX_OFFSET:DEX_OFFSET + DEX_SIZE]
-    if (dex[:8] != b'dex\n039\0' or _unpack(dex, 32, '<III') != (DEX_SIZE, 112, 0x12345678)
-            or _sha(dex) != (DEX_AFTER if patched else DEX_BEFORE)
+    dex_offset, dex_size, _, _ = row['layout']
+    dex = data[dex_offset:dex_offset + dex_size]
+    if (dex[:8] != b'dex\n039\0' or _unpack(dex, 32, '<III') != (dex_size, 112, 0x12345678)
+            or _sha(dex) != row['dex_after' if patched else 'dex_before']
             or dex[12:32] != hashlib.sha1(dex[32:]).digest()
             or _unpack(dex, 8, '<I')[0] != zlib.adler32(dex[12:]) & 0xffffffff):
         raise RuntimeError('Unexpected rear-input DEX checksum/header.')
-    _methods(dex)
-    if (_unpack(dex, CODE_OFFSET, '<4H2I') != CODE_HEADER
-            or dex[CODE_OFFSET + 16:CODE_OFFSET + 16 + CODE_HEADER[5] * 2] !=
-                (BODY_AFTER if patched else BODY_BEFORE)
-            or _unpack(dex, HELPER_OFFSET, '<4H2I') != HELPER_HEADER
-            or _sha(dex[HELPER_OFFSET + 16:HELPER_OFFSET + 16 + HELPER_HEADER[5] * 2]) != HELPER_SHA256):
+    methods = _methods(dex, row['methods'])
+    code, helper = methods[METHOD][0], methods[HELPER][0]
+    if (_unpack(dex, code, '<4H2I') != row['code_header']
+            or _unpack(dex, helper, '<4H2I') != row['helper_header']
+            or _sha(dex[helper + 16:helper + 16 + row['helper_header'][5] * 2]) != row['helper_sha256']):
         raise RuntimeError('Unexpected rear-input method ABI/body.')
-    for offset, original, replacement in SITES:
+    for offset, original, replacement in row['sites']:
         value = bytes.fromhex(replacement if patched else original)
         if data[offset:offset + len(value)] != value:
             raise RuntimeError('Unexpected rear-input canonical patch site.')
-    return patched
+    return source, patched
+
+
+def audit(data):
+    return _verify(data)[1]
 
 
 def patch_bytes(data):
-    if audit(data):
+    before, patched = _verify(data)
+    if patched:
         return bytes(data)
+    row = PROFILES[before]
     output = bytearray(data)
-    for offset, _, replacement in SITES:
+    for offset, _, replacement in row['sites']:
         value = bytes.fromhex(replacement)
         output[offset:offset + len(value)] = value
     result = bytes(output)
-    if len(result) != len(data) or _sha(result) != AFTER or not audit(result):
+    if len(result) != len(data) or _sha(result) != row['after'] or not audit(result):
         raise RuntimeError('Rear-input deterministic derivative mismatch.')
     return result
 
 
 def recipe_receipt(before=BEFORE):
-    if before != BEFORE:
+    if not isinstance(before, str) or before not in PROFILES:
         raise RuntimeError('Unsupported rear-input receipt source.')
+    row = PROFILES[before]
+    motion_site = row['layout'][0] + row['methods'][METHOD][0] + 16
     return {'schema': 1, 'id': 'rear-noninteractive-motion-v1', 'path': PATH,
-            'format': 'framework-jar', 'before': BEFORE, 'after': AFTER, 'size': SIZE,
-            'dex_before': DEX_BEFORE, 'dex_after': DEX_AFTER, 'methods': [METHOD],
+            'format': 'framework-jar', 'before': before, 'after': row['after'], 'size': row['size'],
+            'dex_before': row['dex_before'], 'dex_after': row['dex_after'], 'methods': [METHOD],
             'requires': 'ranchu-audited-rear-display-one', 'display_id': DISPLAY_ID,
             'sites': [{'offset': offset, 'before': original, 'after': replacement,
-                       **({'method': METHOD} if offset == DEX_OFFSET + CODE_OFFSET + 16 else {})}
-                      for offset, original, replacement in SITES]}
+                       **({'method': METHOD} if offset == motion_site else {})}
+                      for offset, original, replacement in row['sites']]}
 
 
 def catalog_recipes():
-    return (recipe_receipt(),)
+    return tuple(recipe_receipt(before) for before in PROFILES)
 
 
 def receipt(data):
-    audit(data)
-    return recipe_receipt()
+    before, _ = _verify(data)
+    return recipe_receipt(before)
 
 
 def patch(source, destination):

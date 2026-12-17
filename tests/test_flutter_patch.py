@@ -290,9 +290,9 @@ class FlutterPatchTests(unittest.TestCase):
                 adb.assert_not_called()
 
     def test_unknown_launcher_aot_is_refused(self):
-        with self.assertRaisesRegex(RuntimeError, 'Unsupported launcher AOT'):
+        with self.assertRaisesRegex(RuntimeError, 'Unsupported launcher library SHA-256'):
             apply_navigation_fix.patch_aot(b'unknown launcher')
-        with self.assertRaisesRegex(RuntimeError, 'Unsupported launcher watchdog'):
+        with self.assertRaisesRegex(RuntimeError, 'Unsupported launcher library SHA-256'):
             apply_navigation_fix.patch_watchdog(b'unknown launcher')
 
     def test_real_launcher_watchdog_patch_when_available(self):
@@ -308,7 +308,7 @@ class FlutterPatchTests(unittest.TestCase):
         self.assertEqual(len(fixed), len(original))
         self.assertEqual(fixed[:offset], original[:offset])
         self.assertEqual(fixed[offset + 4:], original[offset + 4:])
-        with self.assertRaisesRegex(RuntimeError, 'Unsupported launcher watchdog'):
+        with self.assertRaisesRegex(RuntimeError, 'Unsupported launcher library SHA-256'):
             apply_navigation_fix.patch_watchdog(original + b'changed')
 
     def test_real_launcher_deadline_patch_when_available(self):
@@ -324,7 +324,7 @@ class FlutterPatchTests(unittest.TestCase):
         offset = apply_navigation_fix.AOT_OFFSET
         self.assertEqual(fixed[:offset], original[:offset])
         self.assertEqual(fixed[offset + 8:], original[offset + 8:])
-        with self.assertRaisesRegex(RuntimeError, 'Unsupported launcher AOT'):
+        with self.assertRaisesRegex(RuntimeError, 'Unsupported launcher library SHA-256'):
             apply_navigation_fix.patch_aot(original + b'changed')
 
 if __name__ == '__main__':

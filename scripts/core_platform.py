@@ -17,7 +17,7 @@ def digest(data):
 
 def context_files(context):
     """Validate paths and immutable pins before reading or changing a guest."""
-    from rear_display_config import SOURCE_SHA256, SOURCE_IDS, PHYSICAL_IDS
+    from rear_display_config import SOURCE_SHA256, SOURCE_IDS, PHYSICAL_IDS, source_pins
     rear_sources = {'/' + path: checksum for path, checksum in SOURCE_SHA256.items()}
     rear_aliases = {f'/product/etc/displayconfig/display_id_{physical}.xml':
                     SOURCE_SHA256[f'product/etc/displayconfig/display_id_{original}.xml']
@@ -67,9 +67,13 @@ def context_files(context):
         pins = {item['path']: item['sha256'] for item in rear['files']}
         # Existing delivered contexts predate original-resource pins. Preserve
         # those records, but accept a new resource set only when it is complete.
-        source_pins = {path: checksum for path, checksum in pins.items() if path in rear_sources}
-        if source_pins and source_pins != rear_sources:
-            raise RuntimeError('Unreviewed Core rear resource prerequisites.')
+        resources = {path.lstrip('/'): checksum for path, checksum in pins.items()
+                     if path in rear_sources}
+        if resources:
+            try:
+                source_pins(resources)
+            except RuntimeError as error:
+                raise RuntimeError('Unreviewed Core rear resource prerequisites.') from error
         for path, checksum in ((EXPECTED_WAKE_MANIFEST['jar_path'], EXPECTED_WAKE_MANIFEST['jar_sha256']),
                                (EXPECTED_WAKE_MANIFEST['script_path'], EXPECTED_WAKE_MANIFEST['script_sha256'])):
             if pins.get(path) != checksum:
@@ -137,7 +141,7 @@ def module_guard(directory, checksum):
     return guard
 
 
-def atomic_write(root, config, path, data, guard, expected=None):
+def atomic_write(root, config, path, data, guard, expected=None, *, executable=False):
     """Replace only the exact inspected record; never follow an alias."""
     stage = path + '.next-' + uuid.uuid4().hex
     if expected is None:
@@ -147,6 +151,8 @@ def atomic_write(root, config, path, data, guard, expected=None):
 [ "$("$BB" stat -c %u {path})" = 0 ] && [ "$("$BB" stat -c %h {path})" = 1 ] || exit 1
 [ "$("$BB" sha256sum {path} | "$BB" cut -d ' ' -f 1)" = {expected} ] || exit 1
 '''
+    mode = '700' if executable else '600'
+    syntax = f'sh -n {stage}\n' if executable else ''
     root(config, 'set -e\n' + guard + parent_guard(path.rsplit('/', 1)[0]) + previous +
          f'''umask 077
 mkdir -p {path.rsplit('/', 1)[0]}
@@ -154,8 +160,8 @@ mkdir -p {path.rsplit('/', 1)[0]}
 (set -C; : > {stage}) || exit 1
 trap {shlex.quote('rm -f ' + stage)} EXIT
 printf %s {shlex.quote(data)} > {stage}
-chmod 600 {stage}
-[ "$("$BB" sha256sum {stage} | "$BB" cut -d ' ' -f 1)" = {digest(data)} ] || exit 1
+chmod {mode} {stage}
+{syntax}[ "$("$BB" sha256sum {stage} | "$BB" cut -d ' ' -f 1)" = {digest(data)} ] || exit 1
 ''' + guard + previous + f'mv -f {stage} {path}\n')
 
 
@@ -182,18 +188,22 @@ def serial_record(value):
     return '1|hyperos_avd_native_compat|' + value + '\n'
 
 
+def parse_serial_record(data):
+    if not isinstance(data, str) or not data.endswith('\n') or data.count('\n') != 1:
+        raise RuntimeError('Unknown persistent Core serial record; preserved.')
+    fields = data.rstrip('\n').split('|')
+    if len(fields) != 3 or fields[:2] != ['1', 'hyperos_avd_native_compat']:
+        raise RuntimeError('Unknown persistent Core serial record; preserved.')
+    serial_record(fields[2])
+    return fields[2]
+
+
 def migrate_serial(root, config, guard, legacy):
     """Adopt authenticated Phone/Pad userdata identity without changing it."""
     file = STATE + '/serial.record'
     saved = read_record(root, config, file)
     if saved is not None:
-        if not saved.endswith('\n') or saved.count('\n') != 1:
-            raise RuntimeError('Unknown persistent Core serial record; preserved.')
-        fields = saved.rstrip('\n').split('|')
-        if len(fields) != 3 or fields[:2] != ['1', 'hyperos_avd_native_compat']:
-            raise RuntimeError('Unknown persistent Core serial record; preserved.')
-        serial_record(fields[2])
-        return {'status': 'ready', 'serial_number': fields[2], 'reused': True}
+        return {'status': 'ready', 'serial_number': parse_serial_record(saved), 'reused': True}
     values = [item['serial_number'] for item in legacy if item.get('serial_number') is not None]
     pad_text = read_record(root, config, '/data/adb/hyperos-avd-pad/serial.json')
     if pad_text is not None:
@@ -204,10 +214,9 @@ def migrate_serial(root, config, guard, legacy):
                 or not re.fullmatch(r'OS4\.[0-9]+\.[0-9]+\.[0-9]+\.XBMCNXM', pad['hyperos'])):
             raise RuntimeError('Unknown Pad serial provenance; preserved.')
         serial_record(pad['serial_number'])
-        # Exact original generator, including its original firmware guard.
+        # Require an original script or the exact verified upgrade derivative.
         hook = read_record(root, config, os4_pad.SERIAL_EARLY)
-        expected = os4_pad._serial_script(pad, pad['hyperos'])
-        if hook != expected:
+        if hook not in os4_pad.owned_serial_scripts(pad):
             raise RuntimeError('Unreviewed Pad serial hook; preserved.')
         values.append(pad['serial_number'])
     if len(set(values)) > 1:

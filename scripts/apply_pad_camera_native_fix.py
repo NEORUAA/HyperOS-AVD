@@ -37,6 +37,15 @@ HWL_BEFORE = 'e9566298975e3346c5c5a797f0a96bf48f5901b2391fae4b56b58e9befb8cb83'
 HWL_AFTER = '812cc14c4cfb23d6401277dd90c795729654e9b3c2e818165748785172035e84'
 CPP_HASH = '2267f93b8b3c9d1967f1833d5f71c7312213c43bb291250cf772800763037fb9'
 RUNTIME_HASH = '5aad1f635b6e8ca93a5bf190f07188d5b04e8c38d39d6a772a6ccdb0f02a13e3'
+RELOCATED_RUNTIME_HASH = '7ed5126aad6e58719e97f749daae09163550ba038b9be3373db66a82077039ef'
+RELOCATED_APK_HASH = '53d6e1b81845a81c9342b82c808143b204e7aa703f676791e1a293fafd56f9ce'
+RELOCATED_YUV_HASH = '4d1bcbd092356e3053edeaec4e5c091ba5dc5057db0431d5e153f47e2f31ecfa'
+IMAGE_READER_PROLOGUE = bytes.fromhex(
+    'ff0304d1fd7b0aa9fb5b00f9fa670ca9f85f0da9f6570ea9f44f0fa9fd830291')
+IMAGE_READER_LAYOUTS = {
+    RUNTIME_HASH: (0x1a310c, 0x2cd0a8, 0x80531, 0x932c5),
+    RELOCATED_RUNTIME_HASH: (0x1a3338, 0x2cd580, 0x80ed8, 0x93d31),
+}
 SOURCES = {
     'camera_hwl_roles.cpp': 'ef601e79de5cc2c786b8a3004b70b9cff77e560a72ba476b91a1f30fc2fc4ca1',
     'camera_pad_yuv_planes.c': 'f95d2cbf94fed90a37731c9efa5fa10d9cec292b504e857e1d74adaa83a41f1f',
@@ -97,15 +106,17 @@ def verify_universal_prebuilt(folder):
 
 
 def validate_runtime(data):
-    if hashlib.sha256(data).hexdigest() != RUNTIME_HASH:
+    digest = hashlib.sha256(data).hexdigest()
+    if digest not in IMAGE_READER_LAYOUTS:
         raise RuntimeError('Unsupported Pad ImageReader runtime; refusing private offsets.')
-    if (data[0x1a310c:0x1a312c].hex() !=
-            'ff0304d1fd7b0aa9fb5b00f9fa670ca9f85f0da9f6570ea9f44f0fa9fd830291'
-            or struct.unpack_from('<QQQ', data, 0x2cd0a8) != (0x80531, 0x932c5, 0x1a310c)
-            or data[0x80531:0x80531+18] != b'nativeCreatePlanes'
-            or data[0x932c5:].split(b'\0', 1)[0] !=
+    code, table, name, signature = IMAGE_READER_LAYOUTS[digest]
+    if (data[code:code + len(IMAGE_READER_PROLOGUE)] != IMAGE_READER_PROLOGUE
+            or struct.unpack_from('<QQQ', data, table) != (name, signature, code)
+            or data[name:name + 19] != b'nativeCreatePlanes\0'
+            or data[signature:].split(b'\0', 1)[0] !=
             b'(IIJ)[Landroid/media/ImageReader$SurfaceImage$SurfacePlane;'):
         raise RuntimeError('Pad nativeCreatePlanes registration verification failed.')
+    return digest
 
 
 def build(sdk, folder):

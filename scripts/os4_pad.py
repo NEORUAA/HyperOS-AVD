@@ -8,10 +8,12 @@ SOURCE = 'official-yingtian-ota'
 NAME = 'HyperOS_4_Pad9ProMax_API_37'
 PORT = 5582
 DEFAULT_MEMORY = 4096
-FINDDEVICE_SHA256 = 'c8fe791d76f8da8bcb23412aebaf3470a3ae4202543c9a64091e1c24cb63aad4'
 CONFIG = Path(__file__).resolve().parent.parent / 'config'
-PROFILE = json.loads((CONFIG / 'yingtian-identity.json').read_text())
-MODEL_XML = (CONFIG / 'yingtian.xml').read_bytes()
+LEGACY_HYPEROS = 'OS4.0.15.0.XBMCNXM'
+CURRENT_HYPEROS = 'OS4.0.100.1.XBMCNXM'
+PROFILE_FILES = {LEGACY_HYPEROS: 'yingtian-identity.json',
+                 CURRENT_HYPEROS: 'yingtian-4.0.100.1-identity.json'}
+FINDDEVICE_SHA256 = 'c8fe791d76f8da8bcb23412aebaf3470a3ae4202543c9a64091e1c24cb63aad4'
 SERIAL_FILE = '/data/adb/hyperos-avd-pad/serial.json'
 SERIAL_EARLY = '/data/adb/post-fs-data.d/hyperos-avd-pad-serial.sh'
 COLOR_STAMP = '/data/local/tmp/hyperos-avd-pad-color-defaults-v1'
@@ -20,6 +22,64 @@ THERMAL_EARLY = '/data/adb/post-fs-data.d/hyperos-avd-pad-thermal.sh'
 # Authenticated combined HWUI/thermal/profile hook shipped with the yingtian
 # profile. Its payload stays untouched: a running process can still map it.
 LEGACY_THERMAL_HWUI_SHA256 = '25f76116c3f217f45cb9b3b2d7883982698136bce8d23a10d5136f319f8cd9f1'
+
+
+def profile(hyperos=None):
+    """Read the audited source profile for a registered yingtian OTA."""
+    version = CURRENT_HYPEROS if hyperos is None else hyperos
+    if not isinstance(version, str) or version not in PROFILE_FILES:
+        raise RuntimeError('Unsupported official yingtian firmware: ' + str(version))
+    value = json.loads((CONFIG / PROFILE_FILES[version]).read_text())
+    if value['hyperos'] != version or value['device'] != 'yingtian':
+        raise RuntimeError('Invalid yingtian profile identity.')
+    value['incremental'] = version
+    if version == LEGACY_HYPEROS:
+        value.update(archive='yingtian-ota_full-OS4.0.15.0.XBMCNXM-user-17.0-748c6d2437.zip',
+                     model_xml='yingtian.xml',
+                     pins={'finddevice_apk': FINDDEVICE_SHA256})
+    return value
+
+
+def profile_for_archive(checksum):
+    for version in PROFILE_FILES:
+        value = profile(version)
+        if value['source_archive_sha256'] == checksum:
+            return value
+    raise RuntimeError('Use a verified original yingtian full OTA.')
+
+
+def source_receipt(selected):
+    return {'source': SOURCE, 'device': selected['device'], 'hyperos': selected['hyperos'],
+            'archive_sha256': selected['source_archive_sha256'], 'display': selected['display'],
+            'model_xml_sha256': selected['model_xml_sha256'],
+            'identity_source_sha256': selected['source_sha256']}
+
+
+def profile_from_build(build):
+    """Authenticate the source identity recorded by a build or release manifest."""
+    if not isinstance(build, dict) or not isinstance(build.get('hyperos'), str):
+        raise RuntimeError('Missing yingtian build provenance.')
+    selected = profile(build['hyperos'])
+    receipt = source_receipt(selected)
+    if any(build.get(key) != receipt[key] for key in ('source', 'device', 'hyperos', 'archive_sha256')):
+        raise RuntimeError('Unverified yingtian build provenance.')
+    return selected
+
+
+def validate_source_receipt(build):
+    """Require full provenance before repacking an existing Pad image."""
+    error_message = 'Expected the source-pinned official yingtian image.'
+    try:
+        expected = source_receipt(profile_from_build(build))
+    except RuntimeError as error:
+        raise RuntimeError(error_message) from error
+    if any(build.get(key) != value for key, value in expected.items()):
+        raise RuntimeError(error_message)
+
+
+# Keep published hook bytes reproducible when authenticating older userdata.
+PROFILE = profile(LEGACY_HYPEROS)
+MODEL_XML = (CONFIG / PROFILE['model_xml']).read_bytes()
 
 
 def _compatible_serial_firmware(previous, current):
@@ -31,17 +91,19 @@ def _compatible_serial_firmware(previous, current):
             and tuple(map(int, before.groups()[:3])) <= tuple(map(int, after.groups()[:3])))
 
 
-def serial_manifest(previous=None):
+def serial_manifest(previous=None, *, selected=None):
     """Keep one simulated Xiaomi-style identifier per tablet userdata."""
     from apply_navigation_fix import simulated_serial
+    selected = PROFILE if selected is None else selected
     if previous is not None:
         if (not isinstance(previous, dict)
                 or set(previous) != {'revision', 'source', 'hyperos', 'serial_number'}
-                or previous.get('revision') != 1 or previous.get('source') != SOURCE
-                or not _compatible_serial_firmware(previous.get('hyperos'), PROFILE['hyperos'])):
+                or type(previous.get('revision')) is not int or previous['revision'] != 1
+                or previous.get('source') != SOURCE
+                or not _compatible_serial_firmware(previous.get('hyperos'), selected['hyperos'])):
             raise RuntimeError('Unknown saved tablet serial profile; identifier preserved.')
     serial = simulated_serial(previous)
-    result = {'revision': 1, 'source': SOURCE, 'hyperos': PROFILE['hyperos'],
+    result = {'revision': 1, 'source': SOURCE, 'hyperos': selected['hyperos'],
               'serial_number': serial}
     if previous is not None:
         # Firmware is provenance, not the serial's lifetime. Keep the saved
@@ -51,18 +113,20 @@ def serial_manifest(previous=None):
     return result
 
 
-def serial_script(state):
+def serial_script(state, *, selected=None):
     """Set only serial fields before Android caches device identifiers."""
-    return _serial_script(state, PROFILE['hyperos'])
+    selected = PROFILE if selected is None else selected
+    return _serial_script(state, selected['hyperos'], selected=selected)
 
 
-def _serial_script(state, firmware):
+def _serial_script(state, firmware, *, selected=None):
     """Render a known current or previous guard for owned-script migration."""
     import shlex
-    state = serial_manifest(state)
-    if not _compatible_serial_firmware(firmware, PROFILE['hyperos']):
+    selected = PROFILE if selected is None else selected
+    state = serial_manifest(state, selected=selected)
+    if not _compatible_serial_firmware(firmware, selected['hyperos']):
         raise RuntimeError('Unknown tablet serial startup firmware; files preserved.')
-    guards = {'ro.boot.hardware': 'ranchu', 'ro.product.device': PROFILE['device'],
+    guards = {'ro.boot.hardware': 'ranchu', 'ro.product.device': selected['device'],
               'ro.mi.os.version.incremental': firmware}
     lines = ['#!/system/bin/sh', 'set -eu',
              '# HyperOS-AVD tablet serial v1; preserve the saved userdata identity.']
@@ -76,15 +140,82 @@ def _serial_script(state, firmware):
     return '\n'.join(lines) + '\n'
 
 
-def apply_serial(config):
+def _staged_serial_script(state, before, after):
+    """Keep the exact same identifier active across both sides of a rollback."""
+    import shlex
+    old, new = (shlex.quote(value['hyperos']) for value in (before, after))
+    original = '[ "$(getprop ro.mi.os.version.incremental)" = ' + old + ' ] || exit 1'
+    transition = ('case "$(getprop ro.mi.os.version.incremental)" in '
+                  + old + '|' + new + ') ;; *) exit 1 ;; esac')
+    script = _serial_script(state, before['hyperos'], selected=after)
+    return script.replace(original, transition, 1)
+
+
+def owned_serial_scripts(state):
+    """Reconstruct the reviewed legacy script and its exact upgrade derivative."""
+    latest = profile()
+    scripts = {_serial_script(state, state['hyperos'], selected=latest),
+               serial_script(state, selected=latest)}
+    if _compatible_serial_firmware(state['hyperos'], LEGACY_HYPEROS):
+        previous = profile(LEGACY_HYPEROS)
+        scripts.add(serial_script(state, selected=previous))
+        scripts.add(_staged_serial_script(state, previous, latest))
+    return scripts
+
+
+def stage_serial_upgrade(config, before, after):
+    """Authenticate and retain an existing pre-Core Pad identifier until Core takes over."""
+    import shlex
+    from apply_flutter_fix import root
+    from core_platform import STATE, atomic_write, digest, parent_guard, parse_serial_record, read_record
+
+    if (before['hyperos'] != LEGACY_HYPEROS or after['hyperos'] != CURRENT_HYPEROS
+            or before != profile(LEGACY_HYPEROS) or after != profile()):
+        raise RuntimeError('Unreviewed tablet serial upgrade.')
+    legacy = read_record(root, config, SERIAL_FILE)
+    hook = read_record(root, config, SERIAL_EARLY)
+    core = read_record(root, config, STATE + '/serial.record')
+    serial = parse_serial_record(core) if core is not None else None
+    if legacy is None:
+        if hook is not None:
+            raise RuntimeError('Tablet serial startup hook has no matching saved record.')
+        return {'status': 'core' if core is not None else 'absent'}
+    saved = serial_manifest(json.loads(legacy), selected=before)
+    if serial is not None and saved['serial_number'] != serial:
+        raise RuntimeError('Conflicting saved tablet serials; identifiers preserved.')
+    if hook is None and core is not None:
+        return {'status': 'core'}
+    script = _staged_serial_script(saved, before, after)
+    if hook == script:
+        return {'status': 'staged'}
+    if hook not in (_serial_script(saved, saved['hyperos'], selected=before),
+                    serial_script(saved, selected=before)):
+        raise RuntimeError('Unreviewed tablet serial startup hook; files preserved.')
+    guard = f'''BB=/data/adb/ksu/bin/busybox
+[ "$(getprop ro.boot.hardware)" = ranchu ] || exit 1
+[ "$(getprop ro.product.cpu.abi)" = arm64-v8a ] || exit 1
+[ "$(uname -m)" = aarch64 ] || exit 1
+[ "$(getprop ro.product.device)" = {shlex.quote(before['device'])} ] || exit 1
+[ "$(getprop ro.mi.os.version.incremental)" = {shlex.quote(before['hyperos'])} ] || exit 1
+[ -f {SERIAL_FILE} ] && [ ! -L {SERIAL_FILE} ] || exit 1
+[ "$("$BB" stat -c %u:%h {SERIAL_FILE})" = 0:1 ] || exit 1
+[ "$("$BB" sha256sum {SERIAL_FILE} | "$BB" cut -d ' ' -f 1)" = {digest(legacy)} ] || exit 1
+'''
+    atomic_write(root, config, SERIAL_EARLY, script, parent_guard(SERIAL_FILE.rsplit('/', 1)[0]) + guard,
+                 digest(hook), executable=True)
+    return {'status': 'staged'}
+
+
+def apply_serial(config, *, selected=None):
     """Install a version-guarded early script without phone identity changes."""
     import shlex
     import uuid
     from common import ROOT
     from apply_flutter_fix import official, root
+    selected = PROFILE if selected is None else selected
     official(config, sources=(SOURCE,))
-    for key, value in {'ro.boot.hardware': 'ranchu', 'ro.product.device': PROFILE['device'],
-                       'ro.mi.os.version.incremental': PROFILE['hyperos']}.items():
+    for key, value in {'ro.boot.hardware': 'ranchu', 'ro.product.device': selected['device'],
+                       'ro.mi.os.version.incremental': selected['hyperos']}.items():
         if root(config, 'getprop ' + key) != value:
             raise RuntimeError('Tablet serial refused a different device profile.')
 
@@ -94,14 +225,14 @@ def apply_serial(config):
                     '  cat ' + path + '\nfi')
 
     previous = read_owned(SERIAL_FILE)
-    state = serial_manifest(json.loads(previous) if previous else None)
-    script = serial_script(state)
+    state = serial_manifest(json.loads(previous) if previous else None, selected=selected)
+    script = serial_script(state, selected=selected)
     saved_script = read_owned(SERIAL_EARLY)
     if saved_script and saved_script != script.strip():
         guards = re.findall(r'^\[ "\$\(getprop ro\.mi\.os\.version\.incremental\)" = '
                             r'([^ ]+) \] \|\| exit 1$', saved_script, re.M)
-        if (len(guards) != 1 or not _compatible_serial_firmware(guards[0], PROFILE['hyperos'])
-                or saved_script != _serial_script(state, guards[0]).strip()):
+        if (len(guards) != 1 or not _compatible_serial_firmware(guards[0], selected['hyperos'])
+                or saved_script != _serial_script(state, guards[0], selected=selected).strip()):
             raise RuntimeError('Unknown tablet serial startup script; files preserved.')
     if not previous or saved_script != script.strip():
         suffix = '.stage-' + uuid.uuid4().hex
@@ -151,12 +282,13 @@ def display_settings_script():
             'input keyevent 224')
 
 
-def profile_properties_script():
+def profile_properties_script(selected=None):
     """Restore public tablet identity and shared log levels before zygote."""
     import re
     import shlex
     from os4_defaults import LOG_TAGS
-    values = dict(PROFILE['properties'])
+    selected = PROFILE if selected is None else selected
+    values = dict(selected['properties'])
     values.update({'log.tag.' + tag: 'S' for tag in LOG_TAGS})
     lines = ['# Restore public OTA identity without changing ranchu HAL selectors.']
     for key, value in values.items():
@@ -177,7 +309,7 @@ def profile_properties_script():
     return '\n'.join(lines) + '\n'
 
 
-def template(data):
+def template(data, storage='6G'):
     values = dict(line.split('=', 1) for line in data.splitlines() if '=' in line)
     values.update({'avd.ini.displayname': 'Xiaomi Pad 9 Pro Max - HyperOS 4 Test',
                    'target': 'android-37.0', 'hw.ramSize': str(DEFAULT_MEMORY),
@@ -187,13 +319,14 @@ def template(data):
                    'hw.gsmModem': 'no', 'hw.audioOutput': 'yes',
                    'hw.camera.back': 'virtualscene', 'hw.camera.front': 'emulated',
                    'hw.device.name': 'yingtian', 'hw.device.manufacturer': 'Xiaomi',
-                   'hw.device.hash2': '', 'disk.dataPartition.size': '6G'})
+                   'hw.device.hash2': '', 'disk.dataPartition.size': storage})
     return ''.join(key + '=' + value + '\n' for key, value in values.items())
 
 
-def properties(data):
+def properties(data, selected=None):
     """Keep original public identity; select only the ranchu hardware backends."""
-    values = dict(PROFILE['properties'])
+    selected = PROFILE if selected is None else selected
+    values = dict(selected['properties'])
     values.update({'ro.sf.lcd_density': '400', 'ro.miui.product.home': 'com.miui.home',
                    # Ranchu exposes the portrait panel without the physical
                    # mounting transform; WindowManager performs its rotation.
@@ -220,10 +353,12 @@ def properties(data):
     return log_properties(b'\n'.join(lines) + b'\n')
 
 
-def model_config():
-    if hashlib.sha256(MODEL_XML).hexdigest() != PROFILE['model_xml_sha256']:
+def model_config(selected=None):
+    selected = PROFILE if selected is None else selected
+    data = (CONFIG / selected['model_xml']).read_bytes()
+    if hashlib.sha256(data).hexdigest() != selected['model_xml_sha256']:
         raise RuntimeError('Original yingtian.xml checksum mismatch.')
-    return MODEL_XML
+    return data
 
 
 def refresh_script(data):
@@ -275,18 +410,19 @@ def align_window(config):
              'wm user-rotation lock ' + str(target_rotation))
 
 
-def thermal_profile_script():
+def thermal_profile_script(selected=None):
     """Keep identity and thermal labels independent of native patch ownership."""
     import shlex
     from os4_defaults import THERMAL_LABEL_SCRIPT
+    selected = PROFILE if selected is None else selected
     return ('#!/system/bin/sh\n'
             '# HyperOS-AVD tablet thermal/profile v2; native-compat owns HWUI.\n'
             'set -eu\n'
             '[ "$(getprop ro.boot.hardware)" = ranchu ] || exit 1\n'
-            '[ "$(getprop ro.product.device)" = ' + shlex.quote(PROFILE['device']) + ' ] || exit 1\n'
-            '[ "$(getprop ro.mi.os.version.incremental)" = ' + shlex.quote(PROFILE['hyperos']) + ' ] || exit 1\n'
+            '[ "$(getprop ro.product.device)" = ' + shlex.quote(selected['device']) + ' ] || exit 1\n'
+            '[ "$(getprop ro.mi.os.version.incremental)" = ' + shlex.quote(selected['hyperos']) + ' ] || exit 1\n'
             '[ -x /data/adb/ksu/bin/resetprop ] || exit 1\n'
-            + THERMAL_LABEL_SCRIPT + profile_properties_script())
+            + THERMAL_LABEL_SCRIPT + profile_properties_script(selected))
 
 
 def _thermal_parent_guard():
@@ -297,7 +433,7 @@ def _thermal_parent_guard():
 done'''
 
 
-def apply_thermal_profile(config):
+def apply_thermal_profile(config, selected=None):
     """Atomically migrate known hooks, never touch native payloads or mounts."""
     import shlex
     import uuid
@@ -317,7 +453,7 @@ elif [ -e {THERMAL_EARLY} ] || [ -L {THERMAL_EARLY} ]; then
     else printf 'unknown\\n'; fi
 else printf 'absent\\n'
 fi''')
-    script = thermal_profile_script()
+    script = thermal_profile_script(selected)
     digest = hashlib.sha256(script.encode()).hexdigest()
     expected = inspection.removeprefix('owned:') if inspection.startswith('owned:') else None
     if inspection != 'absent' and expected not in (LEGACY_THERMAL_HWUI_SHA256, digest):
@@ -362,14 +498,13 @@ def apply_runtime(config, managed=False):
     from apply_flutter_fix import official, root
     official(config, sources=(SOURCE,))
     info = json.loads((ROOT / 'local/build.json').read_text())
-    if info.get('source') != SOURCE or info.get('device') != PROFILE['device']:
-        raise RuntimeError('Refused a different tablet firmware profile.')
+    selected = profile_from_build(info)
     from os4_defaults import apply_thermal_runtime
     apply_thermal_runtime(config)
     if not managed:
-        apply_thermal_profile(config)
+        apply_thermal_profile(config, selected)
     from os4_defaults import apply_finddevice_workaround
-    apply_finddevice_workaround(config, FINDDEVICE_SHA256)
+    apply_finddevice_workaround(config, selected['pins']['finddevice_apk'])
     for sensor, value in (('proximity', '5'), ('light', '200')):
         adb(config, 'emu', 'sensor', 'set', sensor, value,
             capture_output=True, text=True, check=True, timeout=10)
@@ -387,5 +522,5 @@ def apply_runtime(config, managed=False):
     from os4_defaults import apply_refresh_runtime
     if not managed:
         apply_refresh_runtime(config)
-        apply_serial(config)
+        apply_serial(config, selected=selected)
     print('Pad defaults ready: original tablet identity, 60 Hz.', flush=True)

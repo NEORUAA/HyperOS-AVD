@@ -377,6 +377,15 @@ class RearResourceGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Unexpected original'):
             rear_config.validate_sources({path: b'unverified' for path in rear_config.SOURCE_SHA256})
 
+    def test_rear_resource_pins_accept_only_complete_audited_framework_sets(self):
+        previous = dict(rear_config.SOURCE_SHA256)
+        current = {**previous, 'system/framework/framework-res.apk': rear_config.UPDATED_FRAMEWORK_SHA256}
+        for sources in (previous, current):
+            self.assertEqual(rear_config.source_pins(sources), sources)
+        current['product/overlay/DevicesAndroidOverlay.apk'] = '0' * 64
+        with self.assertRaisesRegex(RuntimeError, 'Unexpected original'):
+            rear_config.source_pins(current)
+
     def test_source_array_order_and_original_geometry_are_required(self):
         framework, aosp, devices = reference_tables()
         rear_config.validate_resource_tables(framework, aosp, devices)
@@ -1519,7 +1528,7 @@ if __name__ == '__main__':
 
 """Audit the rear-only noninteractive motion gate without repacking framework code."""
 
-def motion(body, display, flags, wake, dispatch, action, sleeping):
+def motion(body, display, flags, wake, dispatch, action, sleeping, *, helper_index):
     """Execute the audited method's finite DEX subset, recording policy calls."""
     units = struct.unpack('<' + 'H' * (len(body) // 2), body)
     registers = {10: 'this', 11: display, 12: 0x1002, 13: action,
@@ -1572,7 +1581,7 @@ def motion(body, display, flags, wake, dispatch, action, sleeping):
             last = int(wake)
             pc += 3
         elif opcode == 0x70:  # invoke-direct shouldDispatchInputWhenNonInteractive
-            assert high == 0x30 and units[pc + 1] == 35465
+            assert high == 0x30 and units[pc + 1] == helper_index
             operands = units[pc + 2]
             calls.append(('dispatch', registers[(operands >> 4) & 15],
                           registers[(operands >> 8) & 15]))
@@ -1587,30 +1596,36 @@ def motion(body, display, flags, wake, dispatch, action, sleeping):
 
 class RearInputRecipeTests(unittest.TestCase):
     def test_gate_precedes_every_wake_and_dispatch_path_and_preserves_other_displays(self):
-        cases = itertools.product((-1, 0, 1, 2, 3, 999), (0, 1, 3, 254),
-                                  (False, True), (False, True), (0, 1, 2), (False, True))
-        for values in cases:
-            display, flags, wake, dispatch, action, sleeping = values
-            before = motion(rear_input_policy.BODY_BEFORE, *values)
-            after = motion(rear_input_policy.BODY_AFTER, *values)
-            if display == rear_input_policy.DISPLAY_ID:
-                self.assertEqual(after, (0, []), values)
-            else:
-                self.assertEqual(after, before, values)
+        for recipe in rear_input_policy.catalog_recipes():
+            body = next(site for site in recipe['sites'] if 'method' in site)
+            row = rear_input_policy.PROFILES[recipe['before']]
+            helper_index = row['methods'][rear_input_policy.HELPER][2]
+            before = bytes.fromhex(body['before'])
+            after = bytes.fromhex(body['after'])
+            cases = itertools.product((-1, 0, 1, 2, 3, 999), (0, 1, 3, 254),
+                                      (False, True), (False, True), (0, 1, 2), (False, True))
+            for values in cases:
+                expected = ((0, []) if values[0] == rear_input_policy.DISPLAY_ID
+                            else motion(before, *values, helper_index=helper_index))
+                self.assertEqual(motion(after, *values, helper_index=helper_index), expected, values)
 
-    def test_recipe_is_one_canonical_early_unsigned_framework_edge(self):
+    def test_recipes_use_canonical_early_unsigned_framework_edges(self):
         from native_patch_catalog import catalog
-        recipe = rear_input_policy.recipe_receipt()
-        self.assertEqual(rear_input_policy.catalog_recipes(), (recipe,))
-        self.assertEqual(recipe['display_id'], 1)
-        self.assertEqual(recipe['methods'], [rear_input_policy.METHOD])
-        self.assertEqual(recipe['format'], 'framework-jar')
-        profile = next(row for row in catalog()['profiles'] if row['feature'] == 'rear-input')
-        self.assertEqual(profile['before'], recipe['before'])
-        self.assertEqual(profile['after'], recipe['after'])
-        self.assertEqual(profile['sites'], [list(site) for site in rear_input_policy.SITES])
-        target = next(row for row in catalog()['targets'] if row['feature'] == 'rear-input')
+        catalog_data = catalog()
+        profiles = {row['before']: row for row in catalog_data['profiles'] if row['feature'] == 'rear-input'}
+        recipes = rear_input_policy.catalog_recipes()
+        self.assertEqual(set(profiles), {recipe['before'] for recipe in recipes})
+        for recipe in recipes:
+            self.assertEqual(recipe['display_id'], 1)
+            self.assertEqual(recipe['methods'], [rear_input_policy.METHOD])
+            self.assertEqual(recipe['format'], 'framework-jar')
+            profile = profiles[recipe['before']]
+            self.assertEqual(profile['after'], recipe['after'])
+            self.assertEqual(profile['sites'],
+                             [[site['offset'], site['before'], site['after']] for site in recipe['sites']])
+        target = next(row for row in catalog_data['targets'] if row['feature'] == 'rear-input')
         self.assertEqual((target['path'], target['phase'], target['kind']), (rear_input_policy.PATH, 'early', 'system'))
+        recipe = rear_input_policy.recipe_receipt()
         recipe['sites'].clear()
         self.assertEqual(len(rear_input_policy.recipe_receipt()['sites']), 4)
 

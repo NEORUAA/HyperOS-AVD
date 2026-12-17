@@ -8,6 +8,7 @@ ARCHIVES = {
     '4.0.17.0.XFRCNXM': 'c45f3fcaccb74d0d8212f68a721814abf229a537f8a8ac6d227be20b348752f2',
     '4.0.18.0.XFRCNXM': 'b022c3fcfeb52ac014e971ea48dd07f8b35a0fb3fbdec74798da22375f7933e4',
     '4.0.24.0.XFRCNXM': '47449364aabb9d43e6669e210557bccd16256e86075eed3c34e86de0191dc391',
+    '4.0.100.1.XFRCNXM': '2741e23ba56162acdd37fb5138396912e9085f98cd64d6fb80956d11bf832fa1',
 }
 PROP_PATHS = {
     'system': '/system/build.prop', 'system_ext': '/etc/build.prop',
@@ -37,11 +38,15 @@ LEGACY_PINS = {
 }
 
 
+def source_revision(version):
+    return version.removesuffix('.XFRCNXM').removesuffix('.0')
+
+
 def profile(version='4.0.17.0.XFRCNXM'):
     if version not in ARCHIVES:
         raise RuntimeError('Unsupported official hongkong firmware: ' + str(version))
     name = ('hongkong-identity.json' if version == '4.0.17.0.XFRCNXM'
-            else 'hongkong-' + '.'.join(version.split('.')[:3]) + '-identity.json')
+            else f'hongkong-{source_revision(version)}-identity.json')
     value = json.loads((CONFIG / name).read_text())
     if value.get('device') != 'hongkong' or value.get('schema') != 1:
         raise RuntimeError('Invalid hongkong source profile.')

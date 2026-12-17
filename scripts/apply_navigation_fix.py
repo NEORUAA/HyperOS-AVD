@@ -36,10 +36,38 @@ REVISION = 11
 FIRMWARE_GUARD = '[ "$(getprop ro.mi.os.version.incremental)" = OS4.0.17.0.XFRCNXM ] || exit 0\n'
 
 
+FACTORY_DEADLINES = {
+    APK_SHA256: {'libapp.so': (AOT_BEFORE, AOT_AFTER, AOT_SITES),
+                 'libapp_launcher.so': (WATCHDOG_BEFORE, WATCHDOG_AFTER, WATCHDOG_SITES)},
+    'e441f9cc6f743c7b53060957bd2aafc525e4c183f25848138d79cf4e1659ff84': {
+        # RecentsStateManager._startTimeouts: reuse its existing shell timeout
+        # Duration at the first callback. The new AOT constant pool moved.
+        'libapp.so': (
+            '20f9011d65c6435b457200f439ab47446181d928e11717f80c4a1d02bf877db9',
+            'c3a076f0bf37799b901f62c0e3358e888d412c3ee876d57bd9784da842af7bc6',
+            ((0x101c400, bytes.fromhex('62b3409142fc45f9'), bytes.fromhex('62e34091425844f9')),),
+        ),
+        # AppPopWatchDog initializer retains the 500 ms timeout at a new site.
+        'libapp_launcher.so': (
+            'cae83fb470f8b06852e63914b7418f62e7391fbe8ac2a4ecce85e14595bf58b5',
+            '1993507c411cdda359100c910e7d8e9313e7adf81cec3a9e57b702cc77072378',
+            ((0x671c6c, bytes.fromhex('883e8052'), bytes.fromhex('08718252')),),
+        ),
+    },
+}
+
+
+def factory_receipt(checksum):
+    if checksum not in FACTORY_DEADLINES:
+        raise RuntimeError('Unsupported factory launcher APK for native deadlines.')
+    return {'revision': 1, 'apk_sha256': checksum,
+            'libraries': {name: {'before': before, 'after': after}
+                          for name, (before, after, _) in FACTORY_DEADLINES[checksum].items()}}
+
+
 def deadline_status(apk_hash, embedded, native, *, factory_hash=None, factory=False):
     """Describe optional native deadlines independently of an APK version name."""
-    expected = {'libapp.so': (AOT_BEFORE, AOT_AFTER),
-                'libapp_launcher.so': (WATCHDOG_BEFORE, WATCHDOG_AFTER)}
+    expected = FACTORY_DEADLINES.get(apk_hash, FACTORY_DEADLINES[APK_SHA256])
     if (factory and factory_hash and apk_hash == factory_hash
             and all(native.get(name) == hashes[1] for name, hashes in expected.items())):
         return 'baked', 'Launcher deadlines are already patched in the factory image.'
@@ -48,7 +76,7 @@ def deadline_status(apk_hash, embedded, native, *, factory_hash=None, factory=Fa
         return 'unverified', 'Optional launcher deadlines could not be inspected; original code retained.'
     if all(checksum == EMPTY for checksum in embedded.values()):
         return 'not-applicable', 'Optional Dart AOT deadlines do not apply to this launcher; Quickstep identity remains active.'
-    if all(embedded.get(name) in hashes for name, hashes in expected.items()):
+    if all(embedded.get(name) in hashes[:2] for name, hashes in expected.items()):
         if all(native.get(name) == hashes[1] for name, hashes in expected.items()):
             return 'patched', 'Launcher native deadlines are already patched.'
         return 'catalog', 'Launcher native deadlines match supported profiles; the native compatibility catalog applies them.'
@@ -114,19 +142,7 @@ def patch_aot(data):
     instead. Both deadlines remain finite; animation and input handling remain
     intact. Change only this call site's pool load, not the shared Duration.
     """
-    checksum = digest(data)
-    if checksum == AOT_AFTER:
-        return data
-    if checksum != AOT_BEFORE:
-        raise RuntimeError('Unsupported launcher AOT SHA-256: ' + checksum)
-    offset, before, after = AOT_SITES[0]
-    if data[offset:offset + 8] != before:
-        raise RuntimeError('Unexpected recents deadline instruction.')
-    result = bytearray(data)
-    result[offset:offset + 8] = after
-    if digest(result) != AOT_AFTER:
-        raise RuntimeError('Launcher AOT output checksum mismatch.')
-    return bytes(result)
+    return patch_deadline(data, 'libapp.so')
 
 
 def patch_watchdog(data):
@@ -136,38 +152,45 @@ def patch_watchdog(data):
     original remote transition can match its app-window hero to the icon.
     Give that cleanup watchdog five seconds; keep its original handler.
     """
+    return patch_deadline(data, 'libapp_launcher.so')
+
+
+def patch_deadline(data, library):
     checksum = digest(data)
-    if checksum == WATCHDOG_AFTER:
-        return data
-    if checksum != WATCHDOG_BEFORE:
-        raise RuntimeError('Unsupported launcher watchdog SHA-256: ' + checksum)
-    offset, before, after = WATCHDOG_SITES[0]
-    if data[offset:offset + 4] != before:
-        raise RuntimeError('Unexpected launcher watchdog instruction.')
+    for recipes in FACTORY_DEADLINES.values():
+        before, after, sites = recipes[library]
+        if checksum == after:
+            return data
+        if checksum == before:
+            break
+    else:
+        raise RuntimeError('Unsupported launcher library SHA-256: ' + checksum)
     result = bytearray(data)
-    result[offset:offset + 4] = after
-    if digest(result) != WATCHDOG_AFTER:
-        raise RuntimeError('Launcher watchdog output checksum mismatch.')
+    for offset, original, replacement in sites:
+        end = offset + len(original)
+        if data[offset:end] != original:
+            raise RuntimeError('Unexpected launcher deadline instruction.')
+        result[offset:end] = replacement
+    if digest(result) != after:
+        raise RuntimeError('Launcher deadline output checksum mismatch.')
     return bytes(result)
 
 
 def image_replacements(apk, firmware):
     """Apply the same audited store deadlines to its identical factory AOT code."""
     from phone_profile import modern_runtime
-    if not modern_runtime(firmware) or digest(apk) != firmware['pins']['home_apk']:
+    checksum = digest(apk)
+    if not modern_runtime(firmware) or checksum != firmware['pins']['home_apk']:
         raise RuntimeError('Unsupported factory launcher APK for native deadlines.')
     import io
-    edits, marker = {}, {'revision': 1, 'apk_sha256': digest(apk), 'libraries': {}}
+    edits, marker = {}, factory_receipt(checksum)
     with zipfile.ZipFile(io.BytesIO(apk)) as archive:
-        for name, before, after, patcher in (
-                ('libapp.so', AOT_BEFORE, AOT_AFTER, patch_aot),
-                ('libapp_launcher.so', WATCHDOG_BEFORE, WATCHDOG_AFTER, patch_watchdog)):
+        for name, details in marker['libraries'].items():
             body = archive.read('lib/arm64-v8a/' + name)
-            if digest(body) != before:
+            if digest(body) != details['before']:
                 raise RuntimeError('Unsupported factory launcher ABI: ' + name)
             edits['product/priv-app/MiuiHome/lib/arm64/' + name] = (
-                patcher(body), 0o644, 'u:object_r:system_lib_file:s0')
-            marker['libraries'][name] = {'before': before, 'after': after}
+                patch_deadline(body, name), 0o644, 'u:object_r:system_lib_file:s0')
     return edits, marker
 
 

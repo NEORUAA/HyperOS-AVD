@@ -158,6 +158,8 @@ def candidate_defaults(profile, repo):
         return repo / 'work/os4-r3-build', 'HyperOS_4_R3_API_37', 5584
     if profile['hyperos'] == '4.0.24.0.XFRCNXM':
         return repo / 'work/os4-r6-build', 'HyperOS_4_R6_API_37', 5584
+    if profile['hyperos'] == '4.0.100.1.XFRCNXM':
+        return repo / 'work/os4-r7-build', 'HyperOS_4_R7_API_37', 5584
     raise RuntimeError('No isolated build defaults exist for this phone OTA.')
 
 
@@ -207,27 +209,32 @@ def renderer_init(profile):
 
 def native_hwui(profile, data):
     """Bind a source-pinned preload fix to the r3 Vulkan renderer only."""
-    from patch_pad_hwui import PHONE_BEFORE, PHONE_PROFILE, patch
+    from patch_pad_hwui import patch, preload_receipt
     if hashlib.sha256(data).hexdigest() != profile['pins']['hwui']:
         raise RuntimeError('Unexpected phone HWUI source SHA-256.')
     if phone_renderer(profile) == 'skiagl':
         return data, None
-    if profile['pins']['hwui'] != PHONE_BEFORE:
-        raise RuntimeError('No verified phone Vulkan HWUI preload profile.')
-    fixed = patch(data)
-    return fixed, {'before': PHONE_BEFORE, 'after': hashlib.sha256(fixed).hexdigest(),
-                   'profile': PHONE_PROFILE}
+    try:
+        receipt = preload_receipt(profile['pins']['hwui'])
+    except RuntimeError as error:
+        raise RuntimeError('No verified phone Vulkan HWUI preload profile.') from error
+    return patch(data), receipt
 
 
 def lockscreen_video_replacements(profile, apk):
     """Select the audited producer by the authenticated signed AOD input."""
     if not modern_runtime(profile):
         return {}, None
-    from patch_lockscreen_video import APK_SHA256, MANIFEST, NATIVE, native_from_apk
-    if profile.get('pins', {}).get('aod_apk') != APK_SHA256:
-        raise RuntimeError('No verified phone lockscreen video APK source pin.')
+    from patch_lockscreen_video import NATIVE, manifest_for_apk, native_from_apk
+    source = profile['pins']['aod_apk']
+    try:
+        manifest = manifest_for_apk(source)
+    except RuntimeError as error:
+        raise RuntimeError('No verified phone lockscreen video APK source pin.') from error
+    if hashlib.sha256(apk).hexdigest() != source:
+        raise RuntimeError('Unsupported MIUIAod APK; it differs from the registered phone source.')
     return {NATIVE.lstrip('/'): (native_from_apk(apk), 0o644,
-                                'u:object_r:system_lib_file:s0')}, dict(MANIFEST)
+                                'u:object_r:system_lib_file:s0')}, manifest
 
 
 def validate_candidate(name, port, workspace, registry_home=None):
@@ -296,7 +303,8 @@ def patch_ramdisk(path):
 def main():
     repo = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--zip', type=Path, default=repo / 'hongkong-ota_full-OS4.0.17.0.XFRCNXM-user-17.0-9cf2afb0fc.zip')
+    parser.add_argument('--zip', type=Path,
+                        default=repo / 'hongkong-ota_full-OS4.0.100.1.XFRCNXM-user-17.0-e4f653ebfb.zip')
     parser.add_argument('--partitions', type=Path,
                         help='Extracted source partitions; defaults to the selected candidate workspace')
     parser.add_argument('--workspace', type=Path,
@@ -310,7 +318,7 @@ def main():
     parser.add_argument('--diagnostic-adb', action='store_true',
                         help='Temporarily disable ADB authentication on this isolated candidate')
     args = parser.parse_args()
-    from phone_profile import profile_for_archive, verify_source
+    from phone_profile import profile_for_archive, source_revision, verify_source
     archive_sha256 = archive_digest(args.zip)
     profile = profile_for_archive(archive_sha256)
     default_workspace, default_name, default_port = candidate_defaults(profile, repo)
@@ -352,7 +360,7 @@ def main():
     if 'Pkg.Revision=7' not in (base / 'source.properties').read_text().splitlines():
         raise RuntimeError('Use the verified API 36 ARM64 revision 7 hardware base.')
     partitions = (args.partitions or ROOT / 'input' /
-                  ('hongkong-' + profile['hyperos'].split('.XFRCNXM')[0].rsplit('.', 1)[0])).resolve()
+                  ('hongkong-' + source_revision(profile['hyperos']))).resolve()
     if any(not (partitions / (name + '.img')).exists() for name in SOURCE_PARTITIONS):
         dumper = repo / 'tools/payload-dumper-go'
         if not dumper.is_file():

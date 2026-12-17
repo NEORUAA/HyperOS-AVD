@@ -76,6 +76,19 @@ REVIEWED = (
          'vendor-ims': {
              'helper': 'b747ec65b8bd6ca5b27182653cc1e87a6e6e7b4bffb64129df058ba6d2f5a873',
              'recovery': 'f2c764fb6218d50757824f3acd878712e12991bded776171fa76f434370a8be2'}}},
+    # Rebuilt from the verified Phone r6.2 and Pad r3.2 release source.
+    {'revision': 20, 'source_commit': '5f10d263939c66e1c251eb815572544935ed800b',
+     'source_kind': 'published-firmware-runtime',
+     'package_sha256': 'e679392f88b495b9b0d9ef6cc4ff93250f297a9b9d9462c21cbc492ddd2b78ab',
+     'manifest_sha256': '04b2e5698a7d0202dafbfbb75ba7ac87eb70263a4a40c3d16d5b30795bd08ab2',
+     'checksums_sha256': '55fa761fe877e1a019aeb9f8a83299f940cd7533eb227c23becadadffb56e56e',
+     'policy_controls': {
+         'finddevice': {
+             'helper': 'feade5a3cd394e6c9c520d5fdd655e9eccfd21678ec2e2700a64f6ec3f6a1451',
+             'recovery': 'ec8e4d2eb3ee3c489f6e80b395aece716fa7feead1cb8505d4ecf90d3c19aa06'},
+         'vendor-ims': {
+             'helper': 'df7f74dfcadfe8a6e5e99554c2c94bba9d890db9cc6a92cb9bb91be7dc0dd424',
+             'recovery': '0298786924c969c756456125d46f45361a29a4521b53837471d73fa611f960b9'}}},
 )
 
 

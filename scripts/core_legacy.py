@@ -163,15 +163,17 @@ def reviewed_assets(module_id, manifest, text):
     elif module_id == 'hyperos_avd_assistant_mgl':
         import apply_assistant_fix as assistant
         import patch_assistant as patch
+        from os4_pad import profile as pad_profile
         from phone_profile import ARCHIVES, profile
-        profiles = [(patch.PHONE_SOURCE, None), (patch.PAD_SOURCE, None),
-                    *((patch.PHONE_SOURCE, profile(version)) for version in ARCHIVES)]
+        phones = [(patch.PHONE_SOURCE, None),
+                  *((patch.PHONE_SOURCE, profile(version)) for version in ARCHIVES)]
+        profiles = phones + [(patch.PAD_SOURCE, None), (patch.PAD_SOURCE, pad_profile())]
         matching = [(source, firmware) for source, firmware in profiles if patch.profile(source, firmware) == manifest]
         if not matching:
             raise ValueError('Unreviewed XiaoAI payload receipt.')
         # The reviewed Phone17 module can retain its original payload/receipt
         # after the Phone18 image bakes the library and refreshes only hooks.
-        hook_profiles = profiles if manifest['apk_sha256'] == patch.APK_SHA256 else matching
+        hook_profiles = phones if manifest['apk_sha256'] == patch.APK_SHA256 else matching
         for name in ('post-fs-data.sh', 'service.sh'):
             values[name] = {digest(hook(source, firmware)) for source, firmware in hook_profiles
                             for hook in (assistant.legacy_boot_script, assistant.boot_script)}
@@ -303,7 +305,8 @@ def migrate_global_hooks(root, config, guard, serial):
     import os4_pad
     import os4_defaults
     from phone_profile import ARCHIVES, profile
-    refreshed = {digest(os4_defaults.REFRESH_WRAPPER), digest(os4_defaults.refresh_wrapper())}
+    refreshed = {digest(os4_defaults.REFRESH_WRAPPER), digest(os4_defaults.refresh_wrapper()),
+                 os4_defaults.LEGACY_CONTENT_REFRESH_SHA256}
     refreshed.update(digest(os4_defaults.legacy_refresh_wrapper(profile(version))) for version in ARCHIVES)
     refreshed.add(digest(os4_pad.refresh_script(os4_defaults.REFRESH_WRAPPER)))
     candidates = [(os4_defaults.REFRESH_SERVICE, ['refresh'], refreshed),
@@ -314,8 +317,8 @@ def migrate_global_hooks(root, config, guard, serial):
     if pad is not None:
         try:
             state = json.loads(pad)
-            expected = digest(os4_pad._serial_script(state, state['hyperos']))
-            allowed = {expected} if serial.get('status') == 'ready' and serial.get('serial_number') == state['serial_number'] else set()
+            if serial.get('status') == 'ready' and serial.get('serial_number') == state['serial_number']:
+                allowed = {digest(script) for script in os4_pad.owned_serial_scripts(state)}
         except (ValueError, RuntimeError, KeyError, TypeError):
             allowed = set()
     candidates.append((os4_pad.SERIAL_EARLY, ['serial'], allowed))

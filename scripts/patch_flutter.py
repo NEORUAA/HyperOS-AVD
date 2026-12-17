@@ -7,6 +7,36 @@ from pathlib import Path
 # Offsets are file offsets, not virtual addresses. Each profile is pinned to the
 # complete input and output ELF hashes; never pattern-patch an unknown update.
 PROFILES = {
+    '62b82158b818cedbd2baeac07ac200bc115646a3c93d93cc25dc45bf69700882': {
+        'name': 'system-hyperos-4.0.100.1',
+        'output': '03c9d079a2ea0ec692c71e3eca68e70d8d6d5d42afbf3d3c6633a71aec26032f',
+        'glyph_raster_site': 0xb8888c,
+        'shadow_sites': (0xda7908, 0xda8564, 0xda8578),
+        # Resolve the updated functions through .gnu_debugdata. The render pass
+        # and SetViewport load the same [0, 1] pair at 0x126bd0, with [1, 0]
+        # at 0x126be0. HostBuffer's trampoline occupies alignment padding
+        # after gcm_ghash_neon and before sha1_block_data_order_nohw.
+        'sites': [
+            (0xe1a8a0, '184a9e52', '184a8152'),
+            (0xe1a8b0, 'f873a772', '9873a772'),
+            (0xe1a904, 'ffbb02b9', 'ff5f01f9'),
+            (0xe1aa48, '1f0500f9', '1f2003d5'),
+            (0xe1aabc, 'ff5b01b9', 'ffaf00f9'),
+            (0xe1abfc, '60010054', '1f2003d5'),
+            (0xe1ac28, 'e9830091', 'f6ffff17'),
+            (0xe45f30, 'ac596cb8', '6c008052'),
+            (0xe4c7d0, '0040621e', '00102e1e'),
+            (0xe4cc54, '0ae945fd', '0af145fd'),
+            (0xe4eba4, '02e945fd', '02f145fd'),
+            (0x6bb6c4, '000000000000000000000000000000000000000000000000', 'f30300aa304440f9103e009110ee7c92304400f9c0035fd6'),
+            (0xb9d6e4, 'f30300aa', 'f877ec97'),
+            (0xb9dc78, 'f30300aa', '9376ec97'),
+            (0xda7908, '3800c0f2', 'b800c0f2'),
+            (0xda8564, '2009a00e', '2021022e'),
+            (0xda8578, '4108a00e', '4120092e'),
+            (0xb8888c, 'c862a852', '0880a852'),
+        ],
+    },
     '7f88d7f4d9a464fdd56fb255642c9d300f28f50272ccf5fd31f082c1a52e17f4': {
         'name': 'system-hongkong-4.0.18',
         'output': '3ce87f3200841ae53cd869c9f939906d2f904f6af6601c1543365052b577e275',
@@ -120,6 +150,29 @@ PROFILES = {
             (0x61e0e8, '000000000000000000000000000000000000000000000000', 'f30300aa304440f9103e009110ee7c92304400f9c0035fd6'),
             (0xad09b4, 'f30300aa', 'cd35ed97'),
             (0xad0f48, 'f30300aa', '6834ed97'),
+        ],
+    },
+    '065c830ddccff78190496fc508f55d7203bf7f690fe7bd580ce9efea75ae9651': {
+        'name': 'weather-4.0.100.1',
+        'output': '8ea34fad93d64c39f96340ba7a4d772380f4551824cd535722e7a5e3c93957cc',
+        # The two viewport sites read the same [0, 1] pair at 0x125c60.
+        # The existing [1, 0] pair is at 0x125c70. The HostBuffer trampoline
+        # fits in alignment padding between aes_gcm_dec_kernel and bn_mul_mont_words.
+        'sites': [
+            (0xdc6d90, '184a9e52', '184a8152'),
+            (0xdc6da0, 'f873a772', '9873a772'),
+            (0xdc6df4, 'ffbb02b9', 'ff5f01f9'),
+            (0xdc6f38, '1f0500f9', '1f2003d5'),
+            (0xdc6fac, 'ff5b01b9', 'ffaf00f9'),
+            (0xdc70ec, '60010054', '1f2003d5'),
+            (0xdc7118, 'e9830091', 'f6ffff17'),
+            (0xdf23dc, 'ac596cb8', '6c008052'),
+            (0xdf8e70, '0040621e', '00102e1e'),
+            (0xdf92f4, '0a3146fd', '0a3946fd'),
+            (0xdfb278, '003146fd', '003946fd'),
+            (0x69ac28, '000000000000000000000000000000000000000000000000', 'f30300aa304440f9103e009110ee7c92304400f9c0035fd6'),
+            (0xb56bec, 'f30300aa', '0f10ed97'),
+            (0xb57180, 'f30300aa', 'aa0eed97'),
         ],
     },
     'd67e5c634800a97cd853fd425ded4752c43c2c879fe7269c8b9ffab6c5104836': {

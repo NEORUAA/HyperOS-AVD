@@ -18,7 +18,9 @@ import tempfile
 import zipfile
 import zlib
 
-from patch_rear_input_policy import AFTER as BEFORE, SIZE
+from patch_gnss import OS4_100_PHONE_SHA256, output_receipt
+from patch_rear_input_policy import AFTER as BEFORE, SIZE, UPDATED_BEFORE as REAR_UPDATED_BEFORE
+from patch_rear_input_policy import recipe_receipt as rear_receipt
 from patch_wifi_capabilities import _unpack, _uleb
 
 COMPOSER_CAPABILITY = {
@@ -61,6 +63,42 @@ SITES = (
       for _, _, code, _, _ in METHODS),
     (40101655, '80710fb5', '2d517215'),
 )
+UPDATED_REAR = rear_receipt(REAR_UPDATED_BEFORE)
+UPDATED_DEX_OFFSET = 11617291
+UPDATED_METHODS = (
+    (CLASS + '->setBacklight(FFFF)V', 25332, 0x6b80c8,
+     (12, 5, 6, 0, 5072937, 62),
+     bytes.fromhex('5570342339001e005570312339001a005570322338000300281454702f2338000c00'
+                   '54702f236e20ec9ea0000183019401a501b628230183019401a501b6281e1500c07f'
+                   '7120ae2008000a005471332338000c00547030236e309f63010a0183019401a501b628'
+                   '0a547230230183019401a501b67406a06301000e00')),
+    (CLASS + '->setBacklight(FFFFZ)V', 25333, 0x6b8154,
+     (14, 6, 7, 0, 5072999, 66),
+     bytes.fromhex('55803423390020005580312339001c005580322338000300281654802f2338000d00'
+                   '54802f236e20ec9eb000019301a401b501c601d72826019301a401b501c601d72820'
+                   '1500c07f7120ae2009000a005481332338000d00548030236e309f63010b019301a401'
+                   'b501c601d7280b54823023019301a401b501c601d77407a16301000e00')),
+)
+PROFILES = {
+    BEFORE: {'after': AFTER, 'size': SIZE, 'methods': METHODS, 'sites': SITES,
+             'layout': (DEX_OFFSET, DEX_SIZE, SITES[0][0], SITES[-1][0]),
+             'dex_before': DEX_BEFORE, 'dex_after': DEX_AFTER},
+    UPDATED_REAR['after']: {
+        'after': 'f50406560254747e4a0ca7fb64429128f048f1dfef7fdf0c37f3d251218e7a6d',
+        'size': UPDATED_REAR['size'], 'methods': UPDATED_METHODS,
+        'layout': (UPDATED_DEX_OFFSET, 10052656, 11617263, 40153779),
+        'dex_before': output_receipt(OS4_100_PHONE_SHA256)['dex_after'],
+        'dex_after': '92d9e4bf4d554c65a10305ff4d3aef4c57512824ccc5f984ac667d0a50b8b2d5',
+        'sites': (
+            (11617263, 'bda4bea6', 'd63cf42a'),
+            (UPDATED_DEX_OFFSET + 8, 'a036b3714514497acb220b747d6bda995f1a6799a77a6724',
+             '8738d8e8c1ca22a7a8ab89ca86b8159c29a024c1bb673a1a'),
+            *((UPDATED_DEX_OFFSET + code + 16 + GATE_UNIT * 2, GATE_BEFORE.hex(), GATE_AFTER.hex())
+              for _, _, code, _, _ in UPDATED_METHODS),
+            (40153779, 'bda4bea6', 'd63cf42a'),
+        ),
+    },
+}
 
 
 def _sha(data):
@@ -151,7 +189,7 @@ def _layout(data):
     return selected
 
 
-def _methods(dex):
+def _methods(dex, recipes=METHODS):
     """Resolve both overloads and their exact owner, access and parameter ABI."""
     def table(offset, width):
         count, start = _unpack(dex, offset, '<II')
@@ -218,7 +256,7 @@ def _methods(dex):
                 if descriptor in result:
                     raise RuntimeError('Duplicate display-brightness overload.')
                 result[descriptor] = (code, access, method)
-    expected = {name: (code, 0, method) for name, method, code, _, _ in METHODS}
+    expected = {name: (code, 0, method) for name, method, code, _, _ in recipes}
     if result != expected:
         raise RuntimeError('Missing or unsupported display-brightness overload ABI.')
     return result
@@ -229,70 +267,79 @@ def patched_body(body):
     return body[:start] + GATE_AFTER + body[start + len(GATE_BEFORE):]
 
 
-def audit(data):
+def _verify(data):
     if not isinstance(data, (bytes, bytearray)):
         raise RuntimeError('Unsupported display-brightness framework input.')
     data = bytes(data)
     identity = _sha(data)
-    if identity not in (BEFORE, AFTER):
+    source = next((before for before, row in PROFILES.items() if identity in (before, row['after'])), None)
+    if source is None:
         raise RuntimeError('Unsupported display-brightness framework SHA-256: ' + identity)
-    patched = identity == AFTER
-    if (len(data) != SIZE or _layout(data) !=
-            (DEX_OFFSET, DEX_SIZE, SITES[0][0], SITES[-1][0])):
+    row = PROFILES[source]
+    patched = identity == row['after']
+    if len(data) != row['size'] or _layout(data) != row['layout']:
         raise RuntimeError('Unexpected display-brightness framework layout.')
-    dex = data[DEX_OFFSET:DEX_OFFSET + DEX_SIZE]
-    if (dex[:8] != b'dex\n035\0' or _unpack(dex, 32, '<III') != (DEX_SIZE, 112, 0x12345678)
-            or _sha(dex) != (DEX_AFTER if patched else DEX_BEFORE)
+    dex_offset, dex_size, _, _ = row['layout']
+    dex = data[dex_offset:dex_offset + dex_size]
+    if (dex[:8] != b'dex\n035\0' or _unpack(dex, 32, '<III') != (dex_size, 112, 0x12345678)
+            or _sha(dex) != row['dex_after' if patched else 'dex_before']
             or dex[12:32] != hashlib.sha1(dex[32:]).digest()
             or _unpack(dex, 8, '<I')[0] != zlib.adler32(dex[12:]) & 0xffffffff):
         raise RuntimeError('Unexpected display-brightness DEX checksum/header.')
-    _methods(dex)
-    for _, _, code, header, body in METHODS:
+    _methods(dex, row['methods'])
+    for _, _, code, header, body in row['methods']:
         if (_unpack(dex, code, '<4H2I') != header or len(body) != header[5] * 2
                 or body[GATE_UNIT * 2:GATE_UNIT * 2 + 4] != GATE_BEFORE
                 or dex[code + 16:code + 16 + len(body)] !=
                     (patched_body(body) if patched else body)):
             raise RuntimeError('Unexpected display-brightness method body/header.')
-    for offset, original, replacement in SITES:
+    for offset, original, replacement in row['sites']:
         value = bytes.fromhex(replacement if patched else original)
         if data[offset:offset + len(value)] != value:
             raise RuntimeError('Unexpected display-brightness canonical site.')
-    return patched
+    return source, patched
+
+
+def audit(data):
+    return _verify(data)[1]
 
 
 def patch_bytes(data):
-    if audit(data):
+    before, patched = _verify(data)
+    if patched:
         return bytes(data)
+    row = PROFILES[before]
     output = bytearray(data)
-    for offset, _, replacement in SITES:
+    for offset, _, replacement in row['sites']:
         value = bytes.fromhex(replacement)
         output[offset:offset + len(value)] = value
     result = bytes(output)
-    if len(result) != len(data) or _sha(result) != AFTER or not audit(result):
+    if len(result) != len(data) or _sha(result) != row['after'] or not audit(result):
         raise RuntimeError('Display-brightness deterministic derivative mismatch.')
     return result
 
 
 def recipe_receipt(before=BEFORE):
-    if before != BEFORE:
+    if not isinstance(before, str) or before not in PROFILES:
         raise RuntimeError('Unsupported display-brightness receipt source.')
+    row = PROFILES[before]
     return {'schema': 1, 'id': 'display-brightness-capability-v1', 'path': PATH,
-            'format': 'framework-jar', 'before': BEFORE, 'after': AFTER, 'size': SIZE,
-            'dex_before': DEX_BEFORE, 'dex_after': DEX_AFTER,
-            'methods': [row[0] for row in METHODS],
+            'format': 'framework-jar', 'before': before, 'after': row['after'], 'size': row['size'],
+            'dex_before': row['dex_before'], 'dex_after': row['dex_after'],
+            'methods': [method[0] for method in row['methods']],
             'requires': 'ranchu-without-display-brightness',
             'composer_capability': {**COMPOSER_CAPABILITY, 'values': list(COMPOSER_CAPABILITY['values'])},
             'sites': [{'offset': offset, 'before': original, 'after': replacement}
-                      for offset, original, replacement in SITES]}
+                      for offset, original, replacement in row['sites']]}
 
 
 def catalog_recipes():
-    return (recipe_receipt(),)
+    return tuple(recipe_receipt(before) for before in PROFILES)
 
 
 def receipt(data):
-    audit(data)
-    return recipe_receipt()
+    before, _ = _verify(data)
+    return recipe_receipt(before)
 
 
 def patch(source, destination):
