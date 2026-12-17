@@ -1,5 +1,14 @@
 # Release 发布
 
+## OS4.0.100.1 增量更新
+
+| 版本 | 来源 | 目标标签 |
+| --- | --- | --- |
+| [Phone r7.1](releases/os4-r7.1.md) | r7.0 | `v0.2.6-a17-hyperos4-hongkong-r7.1` |
+| [Pad r4.1](releases/os4-pad-r4.1.md) | r4.0 | `pad-v0.1.3-a17-hyperos4-yingtian-r4.1` |
+
+每端上传直达增量分卷、`manifest.json` 和 `SHA256SUMS`。完整包保留在原标签下。
+
 ## OS4.0.100.1 完整包
 
 | 内容 | Tag | 发布说明 |

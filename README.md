@@ -12,11 +12,11 @@
 | 来源 | 小米 13（fuxi）MysticGSI | 小米 18 Pro（hongkong）官方 OTA | Xiaomi Pad 9 Pro Max（yingtian）官方 OTA |
 | 显示 | 手机布局 | 主屏 1120×2436 / 480 dpi，背屏 912×596 / 450 dpi | 横屏 3408×2272 / 400 dpi |
 | 默认资源 | 2 核 / 2.5 GiB | 4 核 / 6 GiB RAM / 32 GiB 存储（负一屏完整模糊建议 8 GiB RAM） | 4 核 / 4 GiB RAM / 32 GiB 存储 |
-| 发布说明 | [兼容范围](docs/compatibility.md) | [r7.0 完整包](docs/releases/os4-r7.0.md) | [r4.0 完整包](docs/releases/os4-pad-r4.0.md) |
+| 发布说明 | [兼容范围](docs/compatibility.md) | [r7.0 完整包](docs/releases/os4-r7.0.md) · [r7.1 增量](docs/releases/os4-r7.1.md) | [r4.0 完整包](docs/releases/os4-pad-r4.0.md) · [r4.1 增量](docs/releases/os4-pad-r4.1.md) |
 
 Pad 采用独立的 `pad-v*` 版本号，手机与 OS3 沿用 `v*` 版本号。各版本镜像与用户数据完全独立，支持多实例共存。发布镜像均在 [GitHub Releases](https://github.com/NEORUAA/HyperOS-AVD/releases) 提供分卷下载，请不要混用不同 Release 的分卷文件。
 
-[Phone r7.0](docs/releases/os4-r7.0.md) 与 [Pad r4.0](docs/releases/os4-pad-r4.0.md) 更新至 HyperOS 4.0.100.1，搭载 **Core 21 / Apps 9** 及离线状态页。新装和跨底包升级使用各自的完整包。已有用户关闭 AVD 后，可用 [Installer 1.3.1](docs/releases/installer-v1.3.1.md) 的「保数据升级」更新当前实例。
+[Phone r7.1](docs/releases/os4-r7.1.md) 与 [Pad r4.1](docs/releases/os4-pad-r4.1.md) 修复小米账号页闪退，更新至 **KernelSU 3.3.2、Core 22 和 Apps 9**。首次安装时，安装器会自动获取完整基包和增量包。
 
 ## Pad OS4 截图
 
@@ -92,7 +92,7 @@ chmod +x Install.command
 安装器提供了交互式终端菜单，支持自动下载并校验 OS3、手机 OS4 与平板 OS4 镜像，支持自定义 **AVD 名称、内存大小、存储空间及 CPU 核心数**，并支持实例管理、硬件配置修改、备份升级与一键回滚。
 
 ### 升级现有实例
-- **Phone / Pad**：先关闭目标 AVD，使用 Installer 1.3.1 或更新版本，在「保数据升级」中选中当前实例，再选择 Phone r7.0 或 Pad r4.0。安装器下载对应完整包，并沿用原有用户分区。
+- **Phone / Pad**：先关闭目标 AVD，使用 Installer 1.3.1 或更新版本，在「保数据升级」中选中当前实例，再选择 Phone r7.1 或 Pad r4.1。已有 r7.0 或 r4.0 的用户只需下载对应增量。
 - **安全保障**：升级前安装器会自动对完整用户数据（userdata）、磁盘覆盖层（QCOW2）、加密密钥及配置进行快照备份，验证兼容性后再行切换，发生异常可随时恢复。
 - **注意**：手机和平板属于不同设备系列，不支持互相覆盖升级；同时不支持保留用户数据的降级操作。历史版本的升级说明请查阅 [安装与升级指南](docs/installing.md)。
 

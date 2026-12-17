@@ -590,7 +590,7 @@ def default_release_version(variant, metadata):
         from phone_profile import profile
         selected = profile(metadata['hyperos'])
         if selected['hyperos'] == '4.0.100.1.XFRCNXM':
-            return 'v0.2.6-a17-hyperos4-hongkong-r7.0'
+            return 'v0.2.6-a17-hyperos4-hongkong-r7.1'
         if selected['hyperos'] == '4.0.24.0.XFRCNXM':
             return 'v0.2.5-a17-hyperos4-hongkong-r6.2'
         if metadata.get('build', {}).get('boot_service_fix') is not None:
@@ -601,7 +601,7 @@ def default_release_version(variant, metadata):
     if variant == 'os4-pad':
         from os4_pad import CURRENT_HYPEROS, LEGACY_HYPEROS
         versions = {LEGACY_HYPEROS: 'pad-v0.1.2-a17-hyperos4-yingtian-r3.2',
-                    CURRENT_HYPEROS: 'pad-v0.1.3-a17-hyperos4-yingtian-r4.0'}
+                    CURRENT_HYPEROS: 'pad-v0.1.3-a17-hyperos4-yingtian-r4.1'}
         if metadata['hyperos'] in versions:
             return versions[metadata['hyperos']]
         raise RuntimeError('Unsupported official yingtian release version.')
