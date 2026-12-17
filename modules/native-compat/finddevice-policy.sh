@@ -247,10 +247,19 @@ EOF
     case "$state:$installed:$suspended" in 0:true:false|1:true:false) ;; *) result skipped user-state-preserved; return 0 ;; esac
     if [ -e "$STATE/receipt.tsv" ] || [ -L "$STATE/receipt.tsv" ]; then
         receipt_read && [ "$PHASE" = owned ] &&
-            [ "$OLD_UID|$OLD_APK|$OLD_SIGNER|$OLD_STATE" = "$uid|$apk|$signer|$state" ] ||
+            [ "$OLD_UID|$OLD_SIGNER|$OLD_STATE" = "$uid|$signer|$state" ] ||
             { result skipped user-state-preserved; return 0; }
-        # A system update changes the file digest, but the factory path, UID
-        # and signing certificate must still match the recorded owner.
+        # An OTA can supersede a signed /data update with the factory APK.
+        if [ "$OLD_APK" != "$apk" ]; then
+            case "$OLD_APK:$apk" in
+                /data/app/*/com.xiaomi.finddevice-*/base.apk:/product/priv-app/MIUIFindDeviceCN/MIUIFindDeviceCN.apk)
+                    safe_file "$STATE/helper.sh" && safe_file "$WRAPPER" &&
+                        { recovery_owned || reviewed_controls "$(fd_hash "$STATE/helper.sh")" "$(fd_hash "$WRAPPER")"; } ||
+                        { result skipped recovery-owner-conflict; return 1; } ;;
+                *) result skipped package-identity-changed; return 1 ;;
+            esac
+        fi
+        install_recovery || { result skipped recovery-owner-conflict; return 1; }
         if [ "$hidden" = true ]; then
             [ "$(snapshot)" = "$now" ] || return 1
             pm unhide --user 0 "$PACKAGE" >/dev/null || return 1

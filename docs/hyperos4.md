@@ -53,7 +53,7 @@ AVD 默认机型标识为 `HyperOS_4_Official_API_37`，ADB 端口为 `emulator-
 - **渐进式模糊**：通过 `persist.sys.gradient_blur_perf=false` 选用原生 HWUI 的通用 Skia 路径，解决了控制中心与搜索栏滑动时高斯模糊过渡丢失的问题。
 - **传感器与模拟防误触**：启动器将虚拟距离与光线传感器初值设为 `5 cm / 200 lux`，避免模拟器默认的 `1 cm / 0 lux` 误触发相机防误触界面。
 - **原厂机型身份与序列号**：内置小米 18 Pro（`hongkong` / `M610BB`）完整机型身份，并在首次启动时生成符合小米特征的模拟序列号，避免第三方应用将虚拟机识别为通用 Pixel。
-- **首次开机引导（OOBE）**：镜像默认禁用了缺少硬件安全芯片支持的查找设备状态 Provider（`FindDeviceStatusManagerProvider`），确保首次开机向导可以顺畅通行进入桌面，不会在向导阶段黑屏。用户若确需跳过引导，可通过 `./Start-HyperOS4-Official.command --skip-oobe` 启动。
+- **首次开机引导（OOBE）**：镜像默认禁用了缺少硬件安全芯片支持的查找设备状态 Provider（`FindDeviceStatusManagerProvider`），确保首次开机向导可以顺畅通行进入桌面，不会在向导阶段黑屏。引导完成后，Core 22 会恢复小米账号页所需的状态查询。用户若确需跳过引导，可通过 `./Start-HyperOS4-Official.command --skip-oobe` 启动。
 - **桌面启动**：系统启动前预设 `ro.miui.product.home=com.miui.home`，确保系统首次扫描时默认以小米桌面作为主 Launcher，避免误缓存为原生 Launcher3。
 
 

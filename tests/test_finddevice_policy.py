@@ -367,10 +367,11 @@ else:sys.exit(1)
     def test_account_status_restores_only_owned_visibility_after_factory_update(self):
         if self.feature != 'finddevice':
             self.skipTest('Only FindDevice provides account status.')
-        self.run_policy('apply')
-        self.apk.write_bytes(b'updated signed apk')
-        pin = hashlib.sha256(self.apk.read_bytes()).hexdigest()
+        updated = b'updated signed apk'
+        pin = hashlib.sha256(updated).hexdigest()
         self.helper.write_text(self.helper.read_text().replace(policy.account_provider_hashes()[0], pin))
+        self.run_policy('apply')
+        self.apk.write_bytes(updated)
         self.run_policy('account-status')
         self.assertEqual(self.trace.read_text().splitlines(), ['hide', 'unhide', 'enable'])
         self.assertFalse((self.state / 'receipt.tsv').exists())

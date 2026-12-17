@@ -664,10 +664,12 @@ def apply_finddevice_workaround(config, factory_sha256):
     from apply_flutter_fix import root
     from common import adb
     from finddevice_policy import account_provider_hashes
-    if factory_sha256 in account_provider_hashes():
-        return 'managed-by-core'
     reason = 'unverified package'
     try:
+        if factory_sha256 in account_provider_hashes():
+            completed = root(config, 'settings --user 0 get secure user_setup_complete')
+            if completed == '1':
+                return 'managed-by-core'
         block = finddevice_package_block(root(config, 'dumpsys package ' + FINDDEVICE))
         choice = finddevice_user_choice(block)
         if choice == 'unknown':

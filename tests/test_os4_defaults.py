@@ -72,6 +72,14 @@ class FindDeviceUpdateTests(unittest.TestCase):
             result = os4_defaults.apply_finddevice_workaround({'sdk': '/unused'}, factory_sha)
         return result, commands, verify.call_count
 
+    def test_account_provider_is_deferred_until_setup_is_complete(self):
+        pin = hashlib.sha256(b'trusted factory APK').hexdigest()
+        with patch('finddevice_policy.account_provider_hashes', return_value=(pin,)):
+            self.assertEqual(self.fixture(updated=False)[0], 'applied')
+            with patch('apply_flutter_fix.root', return_value='1') as root:
+                self.assertEqual(os4_defaults.apply_finddevice_workaround({}, pin), 'managed-by-core')
+                root.assert_called_once_with({}, 'settings --user 0 get secure user_setup_complete')
+
     def test_verified_factory_and_updated_system_provider_use_only_component_workaround(self):
         for updated in (False, True):
             with self.subTest(updated=updated):
